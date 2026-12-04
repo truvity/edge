@@ -5,6 +5,12 @@ heading here is a patch cut automatically for dependency bumps alone; its
 GitHub Release lists them. The chart and the Go module are released
 together at every version.
 
+## v4.19.0
+
+### Added
+
+- **`cloudflare/presets`: the `access` kind (`KindAccess`).** Access: Apps and Policies Write and Read and Access: Service Tokens Write and Read, on the account, and nothing else: no zone grant, no tunnel. It is for a stack that puts Cloudflare Access in front of a hostname for a machine caller (an application, its policy, a service token), kept apart from the `services` kind so a tunnel token cannot change who passes Access. Not zone-scoped: `Zones` is refused. A new kind only: every existing row builds as before. See [docs/cloudflare/presets.md](docs/cloudflare/presets.md#kinds).
+
 ## v4.18.1
 
 - Dependency updates.
