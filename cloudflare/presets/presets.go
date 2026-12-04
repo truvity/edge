@@ -31,6 +31,10 @@
 //	insights-admin  Account Security Center Insights Write and Read on the
 //	          account; Zone Security Center Insights Write and Read on each
 //	          zone. The one kind that can dismiss insights; nothing else writable.
+//	access    Access applications, their policies and service tokens on the
+//	          account: Access: Apps and Policies Write and Read, Access:
+//	          Service Tokens Write and Read. No zone grant, no tunnel, and never
+//	          Access's organizations, identity providers or groups.
 //	r2-admin  DEPRECATED, kept until a narrower replacement exists. Workers R2
 //	          Storage Write on the account (every bucket).
 //	bucket-rw     R2 object read and write on ONE bucket (an R2 credential).
@@ -76,6 +80,11 @@ const (
 	// KindInsightsAdmin is the write-capable counterpart of KindInsights: it
 	// can dismiss Security Center insights and reads nothing else.
 	KindInsightsAdmin = "insights-admin"
+	// KindAccess is the token of a stack that puts Cloudflare Access in front
+	// of a hostname for a machine caller: applications, their policies and
+	// service tokens, on the account. Apart from the tunnel stacks' kind, so a
+	// tunnel token cannot change who passes Access.
+	KindAccess = "access"
 	// KindR2Admin is DEPRECATED, kept until a narrower replacement exists.
 	KindR2Admin     = "r2-admin"
 	KindBucketRW    = "bucket-rw"
@@ -101,7 +110,14 @@ const (
 	permAccountSecurityInsightsWrite = "Account Security Center Insights Write"
 	permZoneSecurityInsightsWrite    = "Zone Security Center Insights Write"
 	permBucketItemRead               = "Workers R2 Storage Bucket Item Read"
-	permBucketItemWrite              = tokensplit.PermWorkersR2StorageBucketItemWrite
+	// The access kind's groups, by the names of Cloudflare's permission
+	// reference. Read sits beside Write, as for insights-admin: a provider
+	// reads before it writes, and Write is not assumed to imply Read.
+	permAccessAppsWrite          = "Access: Apps and Policies Write"
+	permAccessAppsRead           = "Access: Apps and Policies Read"
+	permAccessServiceTokensWrite = "Access: Service Tokens Write"
+	permAccessServiceTokensRead  = "Access: Service Tokens Read"
+	permBucketItemWrite          = tokensplit.PermWorkersR2StorageBucketItemWrite
 )
 
 // Store is where sluis keeps a preset's current credential.
@@ -119,7 +135,7 @@ const DefaultLifetime = time.Hour
 
 var (
 	// Kinds are the kinds this package builds.
-	Kinds = []string{KindZone, KindServices, KindStatus, KindDNS, KindInsights, KindInsightsAdmin, KindR2Admin, KindBucketRW, KindBucketWrite}
+	Kinds = []string{KindZone, KindServices, KindStatus, KindDNS, KindInsights, KindInsightsAdmin, KindAccess, KindR2Admin, KindBucketRW, KindBucketWrite}
 
 	// grantPattern is a policy group's name: the estate's own, a short label.
 	grantPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9:._-]*$`)
@@ -262,6 +278,8 @@ func Description(accountName, kind string) string {
 		return "Read-only security insights, bot management, analytics and WAF settings of the " + accountName + " account"
 	case KindInsightsAdmin:
 		return "Security insights of the " + accountName + " account, read and dismiss; nothing else"
+	case KindAccess:
+		return "Pulumi: Access applications, their policies and service tokens of the " + accountName + " account; no zone, no tunnel"
 	case KindR2Admin:
 		return "Pulumi: R2 buckets of the " + accountName + " account"
 	case KindBucketRW:
@@ -789,6 +807,11 @@ func build(reg Registry, row *Row) (Preset, error) {
 				PermissionGroups: []string{permZoneSecurityInsightsWrite, permZoneSecurityInsights}, Scope: account.ZoneScope{ZoneID: id},
 			})
 		}
+	case KindAccess:
+		p.Policies = []account.ChildTokenPolicy{{
+			PermissionGroups: []string{permAccessAppsWrite, permAccessAppsRead, permAccessServiceTokensWrite, permAccessServiceTokensRead},
+			Scope:            account.WholeAccountScope{},
+		}}
 	case KindR2Admin:
 		p.Policies = account.R2AdminPolicies()
 	case KindBucketRW:

@@ -38,6 +38,7 @@ read one `presets.Preset`.
 | `dns` | DNS write on each zone |
 | `insights` | read only: Account Security Center Insights Read on the account; Zone Security Center Insights Read, Bot Management Read, Analytics Read and Zone WAF Read on each zone. Nothing writable |
 | `insights-admin` | Account Security Center Insights Write and Read on the account; Zone Security Center Insights Write and Read on each zone. The one kind that can dismiss insights (`edge-insights dismiss`); Read sits beside Write because dismissing starts from a listing and Write is not assumed to imply Read. Nothing else writable |
+| `access` | Access: Apps and Policies Write and Read, Access: Service Tokens Write and Read, on the account: the applications that put Access in front of a hostname, their policies and the service tokens a machine caller presents. No zone grant and no tunnel, so the tunnel stacks' token cannot change who passes Access. Access's organizations, identity providers and groups are never granted (sluis refuses them) |
 | `r2-admin` | **DEPRECATED, kept until a narrower replacement exists.** Workers R2 Storage Write on the account (every bucket) |
 | `bucket-rw` | R2 object read and write on one bucket (`Bucket`, `Jurisdiction`); an R2 credential |
 | `bucket-write` | R2 object write on one bucket; an R2 credential |

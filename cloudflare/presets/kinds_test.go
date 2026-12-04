@@ -175,3 +175,30 @@ func TestStandardRows(t *testing.T) {
 	_, err := Build(fixture(), rows)
 	require.NoError(t, err)
 }
+
+// The access kind holds the Access application, policy and service-token
+// groups on the account, and nothing else: no zone grant, no tunnel, never an
+// identity-provider group.
+func TestAccessKindGroups(t *testing.T) {
+	got := groups(t, fixture(), Row{Name: "umbrella-access", Kind: KindAccess, Account: "umbrella"})
+	assert.Equal(t, []string{
+		"Access: Apps and Policies Write,Access: Apps and Policies Read,Access: Service Tokens Write,Access: Service Tokens Read@" + acct1,
+	}, got)
+
+	for _, g := range got {
+		assert.NotContains(t, g, "Tunnel")
+		assert.NotContains(t, g, "@zone.")
+		assert.NotContains(t, g, "Identity Providers")
+	}
+
+	table, err := Build(fixture(), []Row{{Name: "umbrella-access", Kind: KindAccess, Account: "umbrella"}})
+	require.NoError(t, err)
+	assert.Equal(t, Description("umbrella", KindAccess), table[0].Description)
+	assert.False(t, table[0].R2)
+}
+
+// The access kind is not zone-scoped: a row that lists zones is refused.
+func TestAccessKindRefusesZones(t *testing.T) {
+	_, err := Build(fixture(), []Row{{Name: "umbrella-access", Kind: KindAccess, Account: "umbrella", Zones: []string{"a.example"}}})
+	require.ErrorContains(t, err, "Zones is for the")
+}
