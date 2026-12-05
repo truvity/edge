@@ -29,6 +29,11 @@ jobs:
       recipes: '["build", "lint", "test", "leak-canary"]'
       # 26.04 hosted runners kill heavy Go jobs, so drop this pin once 26.04 is stable.
       runner: ubuntu-24.04
+      # A hosted runner that dies mid-job never answers the cancel, so the job
+      # sat until the 30 min default plus 5 min of grace (edge#236 and master
+      # c42107f44, 12-05), past auto-release's 20 min wait. lint is ~4-7 min,
+      # build and test less: 12 fails a dead runner in ~17 min instead.
+      timeout-minutes: 12
 
   # Stable name for branch protection: the matrix reports as
   # "recipes / lint" and so on, so a required context called "check"

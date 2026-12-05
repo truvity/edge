@@ -65,7 +65,10 @@ lint:
     # GOTOOLCHAIN=local: go.mod's `toolchain` (go1.27.2, the stdlib security
     # fixes) leads devbox's go, and golangci-lint must typecheck with the go it
     # was built with. Drop with the toolchain lead.
-    GOTOOLCHAIN=local golangci-lint run ./...
+    # GOMEMLIMIT and --concurrency 2: the hosted runner died twice in this
+    # step on 12-05 (likely memory under the full typecheck); a soft heap cap
+    # and two workers keep it under the runner's RAM at a small cost in time.
+    GOTOOLCHAIN=local GOMEMLIMIT=6GiB golangci-lint run --concurrency 2 ./...
 
 # Golden renders: render every test case and compare with tests/golden; then
 # the Go tests (cloudflare/, catalog/).
