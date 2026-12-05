@@ -20,6 +20,7 @@ const (
 	tokenType   = "cloudflare:index/accountToken:AccountToken"
 	groupsToken = "cloudflare:index/getAccountApiTokenPermissionGroupsList:getAccountApiTokenPermissionGroupsList"
 	testEnv     = "EXAMPLE_CLOUDFLARE_BREAKGLASS"
+	sharedGroup = "Access: Apps and Policies Write"
 )
 
 var testBreakGlass = presettoken.BreakGlass{
@@ -74,6 +75,21 @@ func (m *mocks) Call(args pulumi.MockCallArgs) (resource.PropertyMap, error) {
 	m.mu.Unlock()
 
 	name := args.Args["name"].StringValue()
+
+	// Cloudflare defines this name twice on one account, once per scope.
+	if name == sharedGroup {
+		group := func(id, scope string) resource.PropertyValue {
+			return resource.NewObjectProperty(resource.PropertyMap{
+				"id": resource.NewStringProperty(id), "name": resource.NewStringProperty(name),
+				"scopes": resource.NewArrayProperty([]resource.PropertyValue{resource.NewStringProperty(scope)}),
+			})
+		}
+
+		return resource.PropertyMap{"results": resource.NewArrayProperty([]resource.PropertyValue{
+			group("pg-access-account", account.PermissionGroupScopeAccount),
+			group("pg-access-zone", account.PermissionGroupScopeZone),
+		})}, nil
+	}
 
 	return resource.PropertyMap{"results": resource.NewArrayProperty([]resource.PropertyValue{
 		resource.NewObjectProperty(resource.PropertyMap{
@@ -135,6 +151,33 @@ func TestDeclaresDisabledProtectedPrototypes(t *testing.T) {
 	for k := range m.res {
 		assert.False(t, strings.Contains(k, "provider-"), "no explicit provider: the root would enter the state (%s)", k)
 	}
+}
+
+// A prototype granting a group name Cloudflare defines at both account and
+// zone scope takes, per policy, the group of that policy's scope (the
+// `access` kind's "Access: Apps and Policies Write", refused as ambiguous
+// before v4.19.1).
+func TestSharedGroupNameTakesThePolicyScope(t *testing.T) {
+	rootEnv(t)
+
+	args := testArgs()
+	args.Presets = []Preset{{Name: "example-access", Policies: []account.ChildTokenPolicy{
+		{PermissionGroups: []string{sharedGroup}, Scope: account.WholeAccountScope{}},
+		{PermissionGroups: []string{sharedGroup}, Scope: account.ZoneScope{ZoneID: testZone}},
+	}}}
+
+	m := newMocks()
+	err := pulumi.RunErr(func(ctx *pulumi.Context) error {
+		_, err := Deploy(ctx, args)
+
+		return err
+	}, pulumi.WithMocks("proj", "stack", m))
+	require.NoError(t, err)
+
+	policies := m.res[tokenType+"/prototype-example-access"]["policies"].ArrayValue()
+	require.Len(t, policies, 2)
+	assert.Equal(t, "pg-access-account", policies[0].ObjectValue()["permissionGroups"].ArrayValue()[0].ObjectValue()["id"].StringValue())
+	assert.Equal(t, "pg-access-zone", policies[1].ObjectValue()["permissionGroups"].ArrayValue()[0].ObjectValue()["id"].StringValue())
 }
 
 // Without break-glass, or with a second credential, a stack config token or no

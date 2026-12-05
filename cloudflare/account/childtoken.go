@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/pulumi/pulumi-cloudflare/sdk/v6/go/cloudflare"
@@ -329,8 +330,9 @@ func (cfg *ChildTokenConfig) Validate() error {
 //
 // Cloudflare's Name filter is not documented as an exact match, so the
 // result is matched EXACTLY, client side, against every entry the list
-// returns: zero exact matches or more than one is refused with a clear
-// error rather than guessed at (e.g. by taking the first).
+// returns: zero exact matches is refused with a clear error, and so is more
+// than one that wantScope cannot narrow to exactly one (see
+// narrowPermissionGroups) — never guessed at (e.g. by taking the first).
 //
 // invokeOpts carries the explicit Cloudflare provider New resolves from
 // acct — an invoke does not inherit one from a parent component the way a
@@ -338,7 +340,7 @@ func (cfg *ChildTokenConfig) Validate() error {
 // default Cloudflare provider regardless of what acct names, which fails
 // outright wherever that default is disabled (see
 // docs/cloudflare/safety.md#an-invoke-does-not-inherit-a-provider-the-way-a-resource-does).
-func lookupPermissionGroupID(ctx *pulumi.Context, accountID, groupName string, invokeOpts ...pulumi.InvokeOption) (string, error) {
+func lookupPermissionGroupID(ctx *pulumi.Context, accountID, groupName, wantScope string, invokeOpts ...pulumi.InvokeOption) (string, error) {
 	res, err := cloudflare.LookupAccountApiTokenPermissionGroupsList(ctx, &cloudflare.LookupAccountApiTokenPermissionGroupsListArgs{
 		AccountId: &accountID,
 		Name:      &groupName,
@@ -347,10 +349,10 @@ func lookupPermissionGroupID(ctx *pulumi.Context, accountID, groupName string, i
 		return "", fmt.Errorf("permission group %q: %w", groupName, err)
 	}
 
-	var matches []string
+	var matches []permissionGroupCandidate
 	for _, r := range res.Results {
 		if r.Name == groupName {
-			matches = append(matches, r.Id)
+			matches = append(matches, permissionGroupCandidate{id: r.Id, scopes: r.Scopes})
 		}
 	}
 
@@ -359,11 +361,86 @@ func lookupPermissionGroupID(ctx *pulumi.Context, accountID, groupName string, i
 		return "", fmt.Errorf("permission group %q: not found via getAccountApiTokenPermissionGroupsList for account %q — "+
 			"check the exact name Cloudflare uses today", groupName, accountID)
 	case 1:
-		return matches[0], nil
-	default:
-		return "", fmt.Errorf("permission group %q: %d exact matches via getAccountApiTokenPermissionGroupsList for account %q — "+
-			"ambiguous, Cloudflare has more than one group of this exact name on this account", groupName, len(matches), accountID)
+		return matches[0].id, nil
 	}
+
+	narrowed := narrowPermissionGroups(matches, wantScope)
+	if len(narrowed) == 1 {
+		return narrowed[0].id, nil
+	}
+
+	if wantScope == "" {
+		return "", fmt.Errorf("permission group %q: %d exact matches via getAccountApiTokenPermissionGroupsList for account %q — "+
+			"ambiguous, Cloudflare has more than one group of this exact name on this account, and this policy's scope "+
+			"names no permission-group scope to narrow them by", groupName, len(matches), accountID)
+	}
+
+	return "", fmt.Errorf("permission group %q: %d exact matches via getAccountApiTokenPermissionGroupsList for account %q, "+
+		"%d of them scoped %q — ambiguous, Cloudflare has more than one group of this exact name on this account "+
+		"and its scope does not single one out", groupName, len(matches), accountID, len(narrowed), wantScope)
+}
+
+// The permission-group scopes a policy's resource kind needs, as Cloudflare
+// spells them in a permission group's own "scopes" list (the
+// getAccountApiTokenPermissionGroupsList result's Scopes, the REST
+// /accounts/{id}/tokens/permission_groups answer's "scopes"). Cloudflare
+// defines some group names TWICE on one account — "Access: Apps and
+// Policies Write" is both an account-scoped and a zone-scoped group, each
+// with its own id (seen live 2026-12-05, where it made the `access` preset
+// kind unbuildable) — and the scope is what tells the two apart: a policy
+// over a whole account wants the account-scoped one, a policy over one zone
+// the zone-scoped one. One is a string prefix of the other, so a scope is
+// only ever compared EXACTLY, never with HasPrefix or Contains.
+const (
+	PermissionGroupScopeAccount = "com.cloudflare.api.account"
+	PermissionGroupScopeZone    = "com.cloudflare.api.account.zone"
+)
+
+// PermissionGroupScope returns the permission-group scope (one of the
+// constants above) that a policy over scope needs, to tell apart two groups
+// Cloudflare gives the same name: PermissionGroupScopeAccount for
+// WholeAccountScope, PermissionGroupScopeZone for ZoneScope. It returns ""
+// for any other scope (R2BucketScope, or nil): such a policy is not
+// narrowed, so a name with more than one exact match stays refused as
+// ambiguous, exactly as before. A name with one exact match never consults
+// the scope at all, so every policy that resolved before resolves to the
+// same id now.
+func PermissionGroupScope(scope ChildTokenScope) string {
+	switch scope.(type) {
+	case WholeAccountScope:
+		return PermissionGroupScopeAccount
+	case ZoneScope:
+		return PermissionGroupScopeZone
+	default:
+		return ""
+	}
+}
+
+// permissionGroupCandidate is one exact-name match of a permission-group
+// lookup: its id and the scopes Cloudflare lists for it.
+type permissionGroupCandidate struct {
+	id     string
+	scopes []string
+}
+
+// narrowPermissionGroups keeps the candidates whose scopes hold wantScope
+// EXACTLY (see PermissionGroupScopeAccount for why never by prefix). An
+// empty wantScope narrows to nothing: the caller has no scope to choose by,
+// so the ambiguity stands.
+func narrowPermissionGroups(candidates []permissionGroupCandidate, wantScope string) []permissionGroupCandidate {
+	if wantScope == "" {
+		return nil
+	}
+
+	var out []permissionGroupCandidate
+
+	for _, c := range candidates {
+		if slices.Contains(c.scopes, wantScope) {
+			out = append(out, c)
+		}
+	}
+
+	return out
 }
 
 // NewChildToken mints one account-owned Cloudflare API token
@@ -414,8 +491,11 @@ func NewChildToken(ctx *pulumi.Context, name string, acct *Account, cfg ChildTok
 	for i, p := range cfg.Policies {
 		groups := make(cloudflare.AccountTokenPolicyPermissionGroupArray, 0, len(p.PermissionGroups))
 
+		// The policy's own scope picks between two groups Cloudflare gives
+		// the same name (see PermissionGroupScope); a name with one exact
+		// match resolves exactly as it always did.
 		for _, groupName := range p.PermissionGroups {
-			id, err := lookupPermissionGroupID(ctx, acct.AccountID, groupName, invokeOpts...)
+			id, err := lookupPermissionGroupID(ctx, acct.AccountID, groupName, PermissionGroupScope(p.Scope), invokeOpts...)
 			if err != nil {
 				return nil, fmt.Errorf("account: child token %q: policy %d: %w", name, i, err)
 			}

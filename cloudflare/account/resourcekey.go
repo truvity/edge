@@ -42,10 +42,22 @@ func isR2Bucket(scope ChildTokenScope) bool {
 
 // LookupPermissionGroupID resolves a permission group of accountID by its
 // exact display name ("DNS Write") to the id a policy needs, through the
-// provider's account-scoped list. Zero or several exact matches are errors.
-// It is the lookup NewChildToken uses, for callers that declare a token
-// resource of their own (see cloudflare/prototypes); pass the explicit provider of
-// the account as an invoke option, if there is one.
+// provider's account-scoped list. Zero or several exact matches are errors:
+// it knows no policy scope, so it cannot tell apart two groups Cloudflare
+// gives the same name (see PermissionGroupScope) — use
+// LookupPermissionGroupIDForScope when the policy's scope is known. Pass the
+// explicit provider of the account as an invoke option, if there is one.
 func LookupPermissionGroupID(ctx *pulumi.Context, accountID, name string, opts ...pulumi.InvokeOption) (string, error) {
-	return lookupPermissionGroupID(ctx, accountID, name, opts...)
+	return lookupPermissionGroupID(ctx, accountID, name, "", opts...)
+}
+
+// LookupPermissionGroupIDForScope is LookupPermissionGroupID for a policy
+// over scope: the lookup NewChildToken uses, for callers that declare a
+// token resource of their own (see cloudflare/prototypes). A name with one
+// exact match resolves as LookupPermissionGroupID does; a name Cloudflare
+// defines more than once (an account-scoped and a zone-scoped "Access: Apps
+// and Policies Write") is narrowed to the group whose scopes hold
+// PermissionGroupScope(scope), and refused unless exactly one does.
+func LookupPermissionGroupIDForScope(ctx *pulumi.Context, accountID, name string, scope ChildTokenScope, opts ...pulumi.InvokeOption) (string, error) {
+	return lookupPermissionGroupID(ctx, accountID, name, PermissionGroupScope(scope), opts...)
 }

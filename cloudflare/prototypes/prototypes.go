@@ -238,7 +238,7 @@ func declare(ctx *pulumi.Context, args Args, p Preset) (*cf.AccountToken, error)
 		groups := make(cf.AccountTokenPolicyPermissionGroupArray, 0, len(pol.PermissionGroups))
 
 		for _, name := range pol.PermissionGroups {
-			id, err := account.LookupPermissionGroupID(ctx, args.AccountID, name)
+			id, err := account.LookupPermissionGroupIDForScope(ctx, args.AccountID, name, pol.Scope)
 			if err != nil {
 				return nil, fmt.Errorf("prototype %s: policy %d: %w", p.Name, i, err)
 			}
