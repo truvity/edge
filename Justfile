@@ -74,8 +74,9 @@ lint:
 # the Go tests (cloudflare/, catalog/).
 test:
     hack/golden.sh
-    go vet ./...
-    go test ./...
+    # GOMEMLIMIT and -p 2: see lint; the hosted runner died in build and test too.
+    GOMEMLIMIT=6GiB go vet -p 2 ./...
+    GOMEMLIMIT=6GiB go test -p 2 ./...
 
 # Regenerate the golden renders — review the diff before committing.
 golden:
@@ -87,7 +88,8 @@ vuln:
 
 # Compile check (library — nothing to run).
 build:
-    go build ./...
+    # GOMEMLIMIT and -p 2: see lint; the hosted runner died in build on 12-05.
+    GOMEMLIMIT=6GiB go build -p 2 ./...
 
 # Format Go files.
 fmt:
