@@ -63,6 +63,7 @@ Pulumi run. Each rule is covered by the package's tests.
 | `ExpiresOn` not RFC3339, or not in the future | a token that is already expired, or a value the API rejects |
 | `Rotation` containing anything but letters, digits, `.`, `_` or `-` | an arbitrary string reaching Cloudflare's token `Name` field unescaped |
 | an unknown permission group name | `NewChildToken` refuses at apply time with the name it looked up, rather than creating a token with no permission group at all |
+| a permission group name with more than one exact match that the policy's scope does not narrow to exactly one (by `com.cloudflare.api.account` or `com.cloudflare.api.account.zone` in the group's `scopes`, compared exactly) | a guess between two groups of the same name: the first one listed could be the zone-scoped group on an account policy, or the reverse |
 
 `NewChildTokenSet` adds no refusal of its own: it calls `NewChildToken`
 once per entry, in sorted key order, so every row above applies per entry

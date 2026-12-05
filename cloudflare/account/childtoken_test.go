@@ -31,6 +31,9 @@ type childTokenMocks struct {
 	res     map[string]resource.PropertyMap
 	regRPCs map[string]*pulumirpc.RegisterResourceRequest
 	groups  map[string][]string
+	// scopes is the "scopes" list a group id answers with; an id not here
+	// answers an empty list, as every group did before scopes mattered.
+	scopes map[string][]string
 
 	lastPermissionGroupProvider string
 }
@@ -55,6 +58,18 @@ func newChildTokenMocks() *childTokenMocks {
 			"Config Settings Write":       {"group-config-settings-write-id"},
 			"Dynamic URL Redirects Write": {"group-dynamic-url-redirects-write-id"},
 			"Workers R2 Storage Write":    {"group-r2-admin-write-id"},
+
+			// A name Cloudflare defines twice on one account, once per
+			// scope (seen live 2026-12-05), and one defined twice at the
+			// SAME scope, which the scope cannot narrow.
+			"Access: Apps and Policies Write": {"group-access-account-id", "group-access-zone-id"},
+			"Same Scope Twice":                {"group-same-1", "group-same-2"},
+		},
+		scopes: map[string][]string{
+			"group-access-account-id": {PermissionGroupScopeAccount},
+			"group-access-zone-id":    {PermissionGroupScopeZone},
+			"group-same-1":            {PermissionGroupScopeAccount},
+			"group-same-2":            {PermissionGroupScopeAccount},
 		},
 	}
 }
@@ -107,10 +122,15 @@ func (m *childTokenMocks) Call(args pulumi.MockCallArgs) (resource.PropertyMap, 
 
 	results := make([]resource.PropertyValue, 0, len(ids))
 	for _, id := range ids {
+		scopes := []resource.PropertyValue{}
+		for _, sc := range m.scopes[id] {
+			scopes = append(scopes, resource.NewStringProperty(sc))
+		}
+
 		results = append(results, resource.NewObjectProperty(resource.PropertyMap{
 			"id":     resource.NewStringProperty(id),
 			"name":   resource.NewStringProperty(name),
-			"scopes": resource.NewArrayProperty([]resource.PropertyValue{}),
+			"scopes": resource.NewArrayProperty(scopes),
 		}))
 	}
 
@@ -400,6 +420,92 @@ func TestAmbiguousPermissionGroupNameFails(t *testing.T) {
 	}, pulumi.WithMocks("proj", "stack", m))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "ambiguous")
+}
+
+// A name Cloudflare defines at both account and zone scope resolves to the
+// group whose scopes hold the policy's own: the account-scoped id for a
+// WholeAccountScope policy, the zone-scoped id for a ZoneScope policy.
+func TestSharedPermissionGroupNameNarrowedByScope(t *testing.T) {
+	m := newChildTokenMocks()
+
+	err := pulumi.RunErr(func(ctx *pulumi.Context) error {
+		acct := withProvider(t, ctx, "example-account-id")
+		_, err := NewChildToken(ctx, "ci-token", acct, ChildTokenConfig{
+			Name: "ci-access-token",
+			Policies: []ChildTokenPolicy{
+				{PermissionGroups: []string{"Access: Apps and Policies Write"}, Scope: WholeAccountScope{}},
+				{PermissionGroups: []string{"Access: Apps and Policies Write"}, Scope: ZoneScope{ZoneID: "0123456789abcdef0123456789abcdef"}},
+			},
+		})
+
+		return err
+	}, pulumi.WithMocks("proj", "stack", m))
+	require.NoError(t, err)
+
+	policies := m.res[accountTokenType+"/ci-token"]["policies"].ArrayValue()
+	require.Len(t, policies, 2)
+
+	groupID := func(i int) string {
+		groups := policies[i].ObjectValue()["permissionGroups"].ArrayValue()
+		require.Len(t, groups, 1)
+
+		return groups[0].ObjectValue()["id"].StringValue()
+	}
+
+	assert.Equal(t, "group-access-account-id", groupID(0), "a whole-account policy takes the account-scoped group")
+	assert.Equal(t, "group-access-zone-id", groupID(1), "a zone policy takes the zone-scoped group")
+}
+
+// Two exact matches that BOTH hold the policy's scope are still ambiguous:
+// the scope narrows, it never picks the first.
+func TestSharedPermissionGroupNameSameScopeFails(t *testing.T) {
+	m := newChildTokenMocks()
+
+	err := pulumi.RunErr(func(ctx *pulumi.Context) error {
+		acct := withProvider(t, ctx, "example-account-id")
+		_, err := NewChildToken(ctx, "ci-token", acct, ChildTokenConfig{
+			Name:     "ci-same-scope-token",
+			Policies: []ChildTokenPolicy{{PermissionGroups: []string{"Same Scope Twice"}, Scope: WholeAccountScope{}}},
+		})
+
+		return err
+	}, pulumi.WithMocks("proj", "stack", m))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "ambiguous")
+	assert.Contains(t, err.Error(), `2 of them scoped "com.cloudflare.api.account"`)
+}
+
+// An R2 bucket policy names no permission-group scope, so a shared name stays
+// refused as ambiguous, exactly as before the narrowing existed.
+func TestSharedPermissionGroupNameBucketScopeFails(t *testing.T) {
+	m := newChildTokenMocks()
+
+	err := pulumi.RunErr(func(ctx *pulumi.Context) error {
+		acct := withProvider(t, ctx, "example-account-id")
+		_, err := NewChildToken(ctx, "ci-token", acct, ChildTokenConfig{
+			Name: "ci-bucket-token",
+			Policies: []ChildTokenPolicy{
+				{PermissionGroups: []string{"Access: Apps and Policies Write"}, Scope: R2BucketScope{Bucket: "example-bucket"}},
+			},
+		})
+
+		return err
+	}, pulumi.WithMocks("proj", "stack", m))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "ambiguous")
+}
+
+// The scope strings are compared exactly: the zone scope begins with the
+// account scope, and must not be taken for it.
+func TestPermissionGroupScope(t *testing.T) {
+	assert.Equal(t, "com.cloudflare.api.account", PermissionGroupScope(WholeAccountScope{}))
+	assert.Equal(t, "com.cloudflare.api.account.zone", PermissionGroupScope(ZoneScope{ZoneID: "0123456789abcdef0123456789abcdef"}))
+	assert.Empty(t, PermissionGroupScope(R2BucketScope{Bucket: "example-bucket"}))
+	assert.Empty(t, PermissionGroupScope(nil))
+
+	zoneOnly := []permissionGroupCandidate{{id: "zone", scopes: []string{PermissionGroupScopeZone}}}
+	assert.Empty(t, narrowPermissionGroups(zoneOnly, PermissionGroupScopeAccount), "a zone-scoped group is not an account-scoped one")
+	assert.Empty(t, narrowPermissionGroups(zoneOnly, ""), "no wanted scope narrows to nothing")
 }
 
 func TestNewChildTokenRequiresAcct(t *testing.T) {

@@ -5,6 +5,12 @@ heading here is a patch cut automatically for dependency bumps alone; its
 GitHub Release lists them. The chart and the Go module are released
 together at every version.
 
+## v4.20.0
+
+### Fixed
+
+- **`cloudflare/account`, `cloudflare/presettoken`: a permission group name Cloudflare defines at both account and zone scope resolves by the policy's scope.** Cloudflare lists some names twice on one account, once account-scoped and once zone-scoped (Access: Apps and Policies Write), and both lookups refused such a name as ambiguous, so the `access` kind could not build (its prototype and its break-glass child alike). More than one exact match is now narrowed to the group whose scopes hold the policy's own: `com.cloudflare.api.account` for `WholeAccountScope`, `com.cloudflare.api.account.zone` for `ZoneScope`, compared exactly; anything but exactly one left is still refused, and an `R2BucketScope` policy is not narrowed. `cloudflare/prototypes` resolves through the new `account.LookupPermissionGroupIDForScope`; `account.LookupPermissionGroupID` is unchanged. A name with one exact match resolves as before: every other preset builds as before. See [docs/cloudflare/reference.md](docs/cloudflare/reference.md#cloudflareaccount).
+
 ## v4.19.0
 
 ### Added

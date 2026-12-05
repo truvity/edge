@@ -182,6 +182,18 @@ behaviour, `cloudflare/r2` has always used for its own bucket token (see
 `acct`'s explicit Cloudflare provider carried into the invoke, never the
 default one.
 
+Cloudflare defines a few group names twice on one account, once
+account-scoped and once zone-scoped (`Access: Apps and Policies Write`, seen
+2026-12-05). One exact match is taken as it always was; more than one is
+narrowed by the policy's `Scope` to the group whose `scopes` hold
+`com.cloudflare.api.account` (`WholeAccountScope`) or
+`com.cloudflare.api.account.zone` (`ZoneScope`), compared exactly, and is
+still refused unless exactly one is left. An `R2BucketScope` policy is not
+narrowed. `account.LookupPermissionGroupIDForScope` is the same lookup for a
+caller that declares its own token resource (`cloudflare/prototypes`);
+`account.LookupPermissionGroupID` knows no scope and does not narrow.
+`cloudflare/presettoken`'s break-glass mint narrows the same way.
+
 Each `Scope` resolves to Cloudflare's own resource key for a token
 policy's `Resources` map
 (https://developers.cloudflare.com/fundamentals/api/how-to/create-via-api/,

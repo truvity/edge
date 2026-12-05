@@ -859,3 +859,74 @@ func TestAccountIsPathEscaped(t *testing.T) {
 		t.Errorf("path %q", got)
 	}
 }
+
+// A permission-group name Cloudflare defines at both account and zone scope
+// ("Access: Apps and Policies Write") is narrowed by the policy's scope,
+// compared exactly; a single exact match is taken whatever the scope, and
+// zero matches, or more than one left after narrowing, are refused.
+func TestPermissionGroupIDNarrowsByScope(t *testing.T) {
+	type group struct {
+		ID     string   `json:"id"`
+		Name   string   `json:"name"`
+		Scopes []string `json:"scopes"`
+	}
+
+	const shared, sameScope, single = "Access: Apps and Policies Write", "Same Scope Twice", "DNS Write"
+
+	answers := map[string][]group{
+		shared: {
+			{ID: "pg-access-account", Name: shared, Scopes: []string{account.PermissionGroupScopeAccount}},
+			{ID: "pg-access-zone", Name: shared, Scopes: []string{account.PermissionGroupScopeZone}},
+		},
+		sameScope: {
+			{ID: "pg-same-1", Name: sameScope, Scopes: []string{account.PermissionGroupScopeAccount}},
+			{ID: "pg-same-2", Name: sameScope, Scopes: []string{account.PermissionGroupScopeAccount}},
+		},
+		// Only the single match lacks scopes: one match never consults them.
+		single: {{ID: "pg-dns", Name: single}},
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": answers[r.URL.Query().Get("name")]})
+	}))
+	t.Cleanup(srv.Close)
+	useAPI(t, srv.URL)
+
+	c, err := newCFClient(testAccount, "t")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	zone := account.PermissionGroupScope(account.ZoneScope{ZoneID: testAccount})
+	whole := account.PermissionGroupScope(account.WholeAccountScope{})
+	bucket := account.PermissionGroupScope(account.R2BucketScope{Bucket: "example-bucket"})
+
+	for _, tc := range []struct {
+		name, group, scope, want, wantErr string
+	}{
+		{name: "account policy takes the account group", group: shared, scope: whole, want: "pg-access-account"},
+		{name: "zone policy takes the zone group", group: shared, scope: zone, want: "pg-access-zone"},
+		{name: "single match is unchanged", group: single, scope: zone, want: "pg-dns"},
+		{name: "single match without a scope", group: single, scope: bucket, want: "pg-dns"},
+		{name: "two left after narrowing", group: sameScope, scope: whole, wantErr: `2 exact matches, 2 of them scoped "com.cloudflare.api.account": ambiguous`},
+		{name: "none left after narrowing", group: sameScope, scope: zone, wantErr: `0 of them scoped "com.cloudflare.api.account.zone"`},
+		{name: "no scope to narrow by", group: shared, scope: bucket, wantErr: "names no permission-group scope"},
+		{name: "no match", group: "Does Not Exist", scope: whole, wantErr: "0 exact matches"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			id, err := c.permissionGroupID(context.Background(), tc.group, tc.scope)
+
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("got %q, %v; want an error with %q", id, err, tc.wantErr)
+				}
+
+				return
+			}
+
+			if err != nil || id != tc.want {
+				t.Fatalf("got %q, %v; want %q", id, err, tc.want)
+			}
+		})
+	}
+}

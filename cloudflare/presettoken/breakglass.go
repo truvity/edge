@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -149,7 +150,7 @@ func (s Source) breakGlass(ctx context.Context, cfg Config, req Request) (Creden
 		groups := make([]map[string]string, 0, len(p.PermissionGroups))
 
 		for _, name := range p.PermissionGroups {
-			id, err := c.permissionGroupID(ctx, name)
+			id, err := c.permissionGroupID(ctx, name, account.PermissionGroupScope(p.Scope))
 			if err != nil {
 				return Credential{}, fmt.Errorf("cloudflare break-glass %s: policy %d: %w", req.Preset, i, err)
 			}
@@ -251,11 +252,21 @@ func (c *cfClient) do(ctx context.Context, method, path string, body any, out an
 	return json.Unmarshal(env.Result, out)
 }
 
-// permissionGroupID resolves a permission group by its exact name.
-func (c *cfClient) permissionGroupID(ctx context.Context, name string) (string, error) {
+// permissionGroupID resolves a permission group by its exact name. One exact
+// match is the answer, as it always was. Cloudflare defines some names twice
+// on one account — "Access: Apps and Policies Write" is both an
+// account-scoped and a zone-scoped group — so more than one exact match is
+// narrowed to those whose "scopes" hold wantScope (the policy's own, from
+// account.PermissionGroupScope), compared EXACTLY: the zone scope
+// "com.cloudflare.api.account.zone" begins with the account scope
+// "com.cloudflare.api.account", so a prefix match would keep both. Anything
+// but exactly one left is refused; so is an empty wantScope (a policy kind
+// with no scope to narrow by), as before.
+func (c *cfClient) permissionGroupID(ctx context.Context, name, wantScope string) (string, error) {
 	var groups []struct {
-		ID   string `json:"id"`
-		Name string `json:"name"`
+		ID     string   `json:"id"`
+		Name   string   `json:"name"`
+		Scopes []string `json:"scopes"`
 	}
 
 	path := "/accounts/" + url.PathEscape(c.account) + "/tokens/permission_groups?name=" + url.QueryEscape(name)
@@ -263,19 +274,33 @@ func (c *cfClient) permissionGroupID(ctx context.Context, name string) (string, 
 		return "", err
 	}
 
-	var ids []string
+	var ids, scoped []string
 
 	for _, g := range groups {
-		if g.Name == name {
-			ids = append(ids, g.ID)
+		if g.Name != name {
+			continue
+		}
+
+		ids = append(ids, g.ID)
+
+		if wantScope != "" && slices.Contains(g.Scopes, wantScope) {
+			scoped = append(scoped, g.ID)
 		}
 	}
 
-	if len(ids) != 1 {
-		return "", fmt.Errorf("permission group %q: %d exact matches", name, len(ids))
+	switch {
+	case len(ids) == 1:
+		return ids[0], nil
+	case len(ids) == 0:
+		return "", fmt.Errorf("permission group %q: 0 exact matches", name)
+	case len(scoped) == 1:
+		return scoped[0], nil
+	case wantScope == "":
+		return "", fmt.Errorf("permission group %q: %d exact matches, and the policy's scope names no permission-group scope to narrow them by",
+			name, len(ids))
+	default:
+		return "", fmt.Errorf("permission group %q: %d exact matches, %d of them scoped %q: ambiguous", name, len(ids), len(scoped), wantScope)
 	}
-
-	return ids[0], nil
 }
 
 // createToken creates an account token and returns its id and value.
