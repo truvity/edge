@@ -157,6 +157,10 @@ type (
 		// Action: block, managed_challenge, js_challenge or challenge.
 		// (log is Enterprise-only and refused.) Required.
 		Action string `json:"action" yaml:"action"`
+		// Response answers a blocked request with a response of the
+		// rule's own (a status, a content type and a body) instead of
+		// Cloudflare's rate limiting page (429). Only with action block.
+		Response *Response `json:"response,omitempty" yaml:"response,omitempty"`
 	}
 
 	// Endpoint is one host and path a rate limit protects.
@@ -246,8 +250,8 @@ func (r *RateLimitRule) validate(zoneID, plan string, limit planLimit, i int) er
 }
 
 func (r *RateLimitRule) validateMatch(at, plan string, limit planLimit) error {
-	if r.Name == "" || strings.TrimSpace(r.Name) != r.Name || len(r.Name) > 200 {
-		return fmt.Errorf("%s: name is required, without surrounding spaces, at most 200 characters", at)
+	if err := validateRuleName(at, r.Name); err != nil {
+		return err
 	}
 
 	switch {
@@ -330,6 +334,12 @@ func (r *RateLimitRule) validateAction(at, plan string, limit planLimit) error {
 	case r.Action != actionBlock && r.MitigationTimeout != 0:
 		return fmt.Errorf("%s (%s): %s throttles instead of blocking for a duration on the %s plan: mitigationTimeout must be 0 or omitted",
 			at, r.Name, r.Action, plan)
+	case r.Response != nil && r.Action != actionBlock:
+		return fmt.Errorf("%s (%s): a response goes with action block, not %s", at, r.Name, r.Action)
+	}
+
+	if r.Response != nil {
+		return r.Response.validate(at + " (" + r.Name + ")")
 	}
 
 	return nil

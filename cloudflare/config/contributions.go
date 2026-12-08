@@ -21,7 +21,7 @@ func (z Zone) SSLModeRef(host string) string {
 // cloudflare/rules builders so a caller hands them to the zone component
 // (zonespec.Args.Contributions) and builds none by hand: public_cache (the
 // public documents of one host cached at the edge), ssl_mode_rules (one
-// set_config rule per host), rate_limits, trusted_clients and managed_waf. A
+// set_config rule per host), rate_limits, custom_rules, trusted_clients and managed_waf. A
 // block the zone does not declare contributes nothing.
 //
 // Not included, because the zone component takes them as blocks of their
@@ -63,6 +63,15 @@ func (z Zone) Contributions() ([]rules.Contribution, error) {
 		c, err := rules.RateLimits(rl.Plan, rl.Rules)
 		if err != nil {
 			return nil, fmt.Errorf("rate_limits: %w", err)
+		}
+
+		out = append(out, c)
+	}
+
+	if cr := z.CustomRules.Library(); cr != nil {
+		c, err := rules.CustomRules(cr)
+		if err != nil {
+			return nil, fmt.Errorf("custom_rules: %w", err)
 		}
 
 		out = append(out, c)

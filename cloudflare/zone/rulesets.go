@@ -70,6 +70,17 @@ func contributions(args *Args) ([]cfrules.Contribution, builtins, error) {
 		add(c, true)
 	}
 
+	if args.CustomRules.Managed() {
+		c, err := cfrules.CustomRules(args.CustomRules)
+		if err != nil {
+			return nil, nil, fmt.Errorf("custom rules: %w", err)
+		}
+
+		// Not a builtin: a custom rule keeps its ref and its enabled flag
+		// in the provider's rule, as a redirect does.
+		out = append(out, c)
+	}
+
 	if args.Redirects.Managed() {
 		c, err := cfrules.Redirects(args.Redirects)
 		if err != nil {
@@ -262,6 +273,16 @@ func actionParameters(p *cfrules.Params) *cloudflare.RulesetRuleActionParameters
 		return out
 	case p.Execute != nil:
 		return &cloudflare.RulesetRuleActionParametersArgs{Id: pulumi.String(p.Execute.ID)}
+	case p.Response != nil:
+		r := p.Response
+
+		return &cloudflare.RulesetRuleActionParametersArgs{
+			Response: &cloudflare.RulesetRuleActionParametersResponseArgs{
+				StatusCode:  pulumi.Int(r.StatusCode),
+				ContentType: pulumi.String(r.ContentType),
+				Content:     pulumi.String(r.Content),
+			},
+		}
 	case p.Redirect != nil:
 		r := p.Redirect
 

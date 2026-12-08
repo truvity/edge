@@ -624,3 +624,70 @@ func TestRedirectTargetCoversEveryPath(t *testing.T) {
 		assert.Equal(t, "https://example.com"+path, origin+path)
 	}
 }
+
+func TestRateLimitsCarryTheirResponse(t *testing.T) {
+	resp := &zonespec.Response{StatusCode: 429, ContentType: "application/json", Content: `{"code":"429"}`}
+	row := zonespec.RateLimitRule{
+		Name: "login", Endpoints: []zonespec.Endpoint{{Host: "app.example.com", Path: "/login"}},
+		Period: 60, Requests: 10, MitigationTimeout: 60, Action: "block", Response: resp,
+	}
+
+	c, err := rules.RateLimits(zonespec.PlanPro, []zonespec.RateLimitRule{row})
+	require.NoError(t, err)
+	require.Len(t, c.Rules, 1)
+	assert.Equal(t, &rules.ResponseParams{StatusCode: 429, ContentType: "application/json", Content: `{"code":"429"}`}, c.Rules[0].Params.Response)
+
+	row.Response = nil
+	c, err = rules.RateLimits(zonespec.PlanPro, []zonespec.RateLimitRule{row})
+	require.NoError(t, err)
+	assert.Nil(t, c.Rules[0].Params.Response)
+}
+
+func TestCustomRules(t *testing.T) {
+	rows := &zonespec.CustomRules{Rules: []zonespec.CustomRule{
+		{Name: "Block admin and internal", Expression: `starts_with(lower(http.request.uri.path), "/internal/")`, Action: "block"},
+		{
+			Name: "Block with a body", Expression: "true", Action: "block",
+			Response: &zonespec.Response{StatusCode: 403, ContentType: "text/plain", Content: "no"}, Disabled: true,
+		},
+	}}
+
+	c, err := rules.CustomRules(rows)
+	require.NoError(t, err)
+	assert.Equal(t, rules.PhaseFirewallCustom, c.Phase)
+	assert.Equal(t, rules.OrderCustomRules, c.Order)
+	require.Len(t, c.Rules, 2)
+	assert.Equal(t, "custom-block-admin-and-internal", c.Rules[0].Ref)
+	assert.Equal(t, "Block admin and internal", c.Rules[0].Description)
+	assert.Equal(t, "block", c.Rules[0].Action)
+	assert.False(t, c.Rules[0].Disabled)
+	assert.Nil(t, c.Rules[0].Params.Response)
+	assert.True(t, c.Rules[1].Disabled)
+	assert.Equal(t, &rules.ResponseParams{StatusCode: 403, ContentType: "text/plain", Content: "no"}, c.Rules[1].Params.Response)
+
+	// Unmanaged is no rules; an empty block is the policy of none.
+	none, err := rules.CustomRules(nil)
+	require.NoError(t, err)
+	assert.Empty(t, none.Rules)
+
+	// The library's validation is the contribution's.
+	_, err = rules.CustomRules(&zonespec.CustomRules{Rules: []zonespec.CustomRule{{Name: "x", Expression: "true", Action: "log"}}})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Enterprise-only")
+
+	// Two names that make one ref are refused.
+	_, err = rules.CustomRules(&zonespec.CustomRules{Rules: []zonespec.CustomRule{
+		{Name: "A b", Expression: "true", Action: "block"}, {Name: "a-b", Expression: "true", Action: "block"},
+	}})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), `both make the rule ref "custom-a-b"`)
+
+	// It sorts after the trusted clients' skip rule in the same phase.
+	trusted, err := rules.TrustedClients(&zonespec.TrustedClients{Zone: "example.com", Hosts: []string{"app.example.com"}, Ranges: []string{"192.0.2.0/24"}})
+	require.NoError(t, err)
+
+	assembled, err := rules.Assemble([]rules.Contribution{c, trusted})
+	require.NoError(t, err)
+	require.Len(t, assembled[rules.PhaseFirewallCustom], 3)
+	assert.Equal(t, "trusted-clients", assembled[rules.PhaseFirewallCustom][0].Ref)
+}

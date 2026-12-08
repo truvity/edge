@@ -68,6 +68,18 @@ type RedirectParams struct {
 	PreserveQueryString bool
 }
 
+// ResponseParams are the action parameters of block that answer with a
+// response of the rule's own instead of Cloudflare's block page: a status,
+// a content type and a body.
+type ResponseParams struct {
+	// StatusCode is the HTTP status of the response.
+	StatusCode int
+	// ContentType is the response's Content-Type, for example application/json.
+	ContentType string
+	// Content is the response body.
+	Content string
+}
+
 // Params are the action parameters of a rule. At most one member is set,
 // the one its Action takes.
 type Params struct {
@@ -76,6 +88,8 @@ type Params struct {
 	Skip     *SkipParams
 	Execute  *ExecuteParams
 	Redirect *RedirectParams
+	// Response is the custom response of a block.
+	Response *ResponseParams
 }
 
 // RateLimit is the rate limiting block of a rule in the http_ratelimit phase.
