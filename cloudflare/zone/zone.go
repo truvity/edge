@@ -98,6 +98,12 @@ type (
 	RateLimits = zonespec.RateLimits
 	// RateLimitRule is one rate limiting rule. See zonespec.RateLimitRule.
 	RateLimitRule = zonespec.RateLimitRule
+	// Response is a custom response of a blocking rule. See zonespec.Response.
+	Response = zonespec.Response
+	// CustomRules is the zone's custom firewall rules. See zonespec.CustomRules.
+	CustomRules = zonespec.CustomRules
+	// CustomRule is one custom firewall rule. See zonespec.CustomRule.
+	CustomRule = zonespec.CustomRule
 	// Endpoint is one host and path a rate limit protects. See
 	// zonespec.Endpoint.
 	Endpoint = zonespec.Endpoint

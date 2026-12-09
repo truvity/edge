@@ -249,6 +249,11 @@ type (
 		// leaves the phase alone; non-nil owns it, replacing any rule
 		// created elsewhere.
 		RateLimits *RateLimits `json:"rateLimits,omitempty" yaml:"rateLimits,omitempty"`
+		// CustomRules are the zone's custom firewall rules, in the
+		// http_request_firewall_custom phase beside the trusted clients'
+		// skip rule. Nil leaves the phase's other rules alone; non-nil
+		// owns the phase, replacing any rule created elsewhere.
+		CustomRules *CustomRules `json:"customRules,omitempty" yaml:"customRules,omitempty"`
 		// Records are DNS records the zone serves for something other than
 		// a tunnel (a load balancer, a CDN). Nil, or no entries, manages
 		// no record; records not listed here are never touched.
@@ -817,6 +822,12 @@ func (a *Args) Validate() error {
 		}
 	}
 
+	if a.CustomRules != nil {
+		if err := a.CustomRules.validate(a.ZoneID); err != nil {
+			return err
+		}
+	}
+
 	if err := a.Records.validate(a.ZoneID); err != nil {
 		return err
 	}
@@ -850,7 +861,7 @@ func (a *Args) Validate() error {
 	}
 
 	if a.SSL == "" && a.MinTLSVersion == "" && a.TotalTLS == nil && a.Cache == nil &&
-		!a.TrustedClients.Managed() && !a.RateLimits.Managed() && !a.Records.Managed() &&
+		!a.TrustedClients.Managed() && !a.RateLimits.Managed() && !a.CustomRules.Managed() && !a.Records.Managed() &&
 		!a.Redirects.Managed() && a.AlwaysUseHTTPS == nil && a.HSTS == nil &&
 		!a.ManagedWAF.Managed() && a.BotManagement == nil &&
 		a.AuthenticatedOriginPulls == nil && len(a.Contributions) == 0 {

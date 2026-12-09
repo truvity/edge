@@ -701,6 +701,34 @@ func TestRegistryValidation(t *testing.T) {
 			zone: "managed_waf: {hosts: [a.example.com], whole_zone: true}",
 			want: "exclusive",
 		},
+		"custom rule action log": {
+			zone: "custom_rules: {rules: [{name: r, expression: 'true', action: log}]}",
+			want: "custom_rules: zone \"validate\": customRules.rules[0] (r): action \"log\" is Enterprise-only",
+		},
+		"custom rule without an expression": {
+			zone: "custom_rules: {rules: [{name: r, action: block}]}",
+			want: "expression is required",
+		},
+		"custom response on a challenge": {
+			zone: "custom_rules: {rules: [{name: r, expression: 'true', action: managed_challenge, " +
+				"response: {status_code: 403, content_type: text/plain, content: no}}]}",
+			want: "a response goes with action block",
+		},
+		"custom response status not 4xx": {
+			zone: "custom_rules: {rules: [{name: r, expression: 'true', action: block, " +
+				"response: {status_code: 200, content_type: text/plain, content: no}}]}",
+			want: "must be a 4xx status",
+		},
+		"rate limit response that is not json": {
+			zone: "rate_limits: {plan: pro, rules: [{name: r, endpoints: [{host: a.example.com, path: /x}], " +
+				"period: 60, requests: 5, mitigation_timeout: 60, action: block, " +
+				"response: {status_code: 429, content_type: application/json, content: nope}}]}",
+			want: "not valid JSON",
+		},
+		"custom rule key unknown": {
+			zone: "custom_rules: {rules: [{name: r, expression: 'true', action: block, priority: 3}]}",
+			want: "field priority not found",
+		},
 		"security.txt without contact": {
 			zone: "security_txt: {contact: [], expires: '2027-10-13T00:00:00Z'}",
 			want: "at least one contact",
@@ -1447,4 +1475,48 @@ func TestRedirectAndNSRefusalsAtLoad(t *testing.T) {
 			assert.Contains(t, err.Error(), tc.want)
 		})
 	}
+}
+
+// custom_rules and a rate limit's response: the file's rows become the
+// builders' own contributions, the skip rule of trusted_clients first.
+func TestCustomRulesAndResponsesContribute(t *testing.T) {
+	t.Parallel()
+
+	z := config.Zone{
+		Name: "example.com",
+		RateLimits: &config.RateLimitsCfg{Plan: "pro", Rules: []config.RateLimitRuleCfg{{
+			Name:      "rate-signup",
+			Endpoints: []config.EndpointCfg{{Host: "app.example.com", Path: "/signup"}},
+			Period:    60, Requests: 6, MitigationTimeout: 60, Action: "block",
+			Response: &config.ResponseCfg{StatusCode: 429, ContentType: "application/json", Content: `{"code":"429"}`},
+		}}},
+		CustomRules: &config.CustomRulesCfg{Rules: []config.CustomRuleCfg{{
+			Name: "block-internal", Expression: `starts_with(lower(http.request.uri.path), "/internal/")`, Action: "block",
+		}}},
+		TrustedClients: &config.TrustedClientsCfg{Hosts: []string{"app.example.com"}, Ranges: []string{"192.0.2.0/24"}},
+	}
+
+	got, err := z.Contributions()
+	require.NoError(t, err)
+
+	var sources []string
+	for _, c := range got {
+		sources = append(sources, c.Source)
+	}
+
+	assert.Equal(t, []string{"rate-limits", "custom-rules", "trusted-clients"}, sources)
+	assert.Equal(t, &rules.ResponseParams{StatusCode: 429, ContentType: "application/json", Content: `{"code":"429"}`}, got[0].Rules[0].Params.Response)
+
+	assembled, err := rules.Assemble(got)
+	require.NoError(t, err)
+
+	var refs []string
+	for _, r := range assembled[rules.PhaseFirewallCustom] {
+		refs = append(refs, r.Ref)
+	}
+
+	assert.Equal(t, []string{"trusted-clients", "custom-block-internal"}, refs)
+
+	var cr *config.CustomRulesCfg
+	assert.Nil(t, cr.Library())
 }

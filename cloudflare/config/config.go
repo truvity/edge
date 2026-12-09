@@ -198,6 +198,12 @@ type (
 		// covers it). Nil leaves the phase unmanaged; a block owns it,
 		// so a rule added in the dashboard is replaced.
 		RateLimits *RateLimitsCfg `yaml:"rate_limits,omitempty"`
+		// CustomRules are the zone's custom firewall rules
+		// (http_request_firewall_custom), in evaluation order, after the
+		// trusted_clients skip rule. Nil leaves the phase's other rules
+		// alone; a block owns the phase, so a rule added in the dashboard
+		// is replaced. An empty `rules` is the policy of no custom rule.
+		CustomRules *CustomRulesCfg `yaml:"custom_rules,omitempty"`
 		// Records are DNS records this zone serves for an origin no tunnel
 		// carries (a load balancer, a CDN), child-zone NS delegations, and
 		// TXT records (SPF, DMARC, a verification token): the one place a
@@ -416,6 +422,31 @@ type (
 		Requests           int           `yaml:"requests"`
 		MitigationTimeout  int           `yaml:"mitigation_timeout,omitempty"`
 		Action             string        `yaml:"action"`
+		// Response answers a blocked request with a response of the
+		// rule's own instead of Cloudflare's 429 page. Only with block.
+		Response *ResponseCfg `yaml:"response,omitempty"`
+	}
+
+	// ResponseCfg is a custom response (cloudflare/zonespec Response).
+	ResponseCfg struct {
+		StatusCode  int    `yaml:"status_code"`
+		ContentType string `yaml:"content_type"`
+		Content     string `yaml:"content"`
+	}
+
+	// CustomRulesCfg mirrors cloudflare/zonespec CustomRules in this
+	// file's snake_case.
+	CustomRulesCfg struct {
+		Rules []CustomRuleCfg `yaml:"rules"`
+	}
+
+	// CustomRuleCfg is one custom firewall rule (cloudflare/zonespec CustomRule).
+	CustomRuleCfg struct {
+		Name       string       `yaml:"name"`
+		Expression string       `yaml:"expression"`
+		Action     string       `yaml:"action"`
+		Response   *ResponseCfg `yaml:"response,omitempty"`
+		Disabled   bool         `yaml:"disabled,omitempty"`
 	}
 
 	// EndpointCfg is one host and path a rule protects (cloudflare/zonespec Endpoint).
@@ -1146,6 +1177,10 @@ func (c *Config) validateRegistry() error {
 			return err
 		}
 
+		if err := z.CustomRules.validate(where + ".custom_rules"); err != nil {
+			return err
+		}
+
 		if err := z.validateEdge(where, name); err != nil {
 			return err
 		}
@@ -1389,10 +1424,53 @@ func (r *RateLimitsCfg) Library() *cfzone.RateLimits {
 			Requests:           rule.Requests,
 			MitigationTimeout:  rule.MitigationTimeout,
 			Action:             rule.Action,
+			Response:           rule.Response.Library(),
 		})
 	}
 
 	return out
+}
+
+// Library is the response as cloudflare/zonespec's input; nil is no response.
+func (r *ResponseCfg) Library() *cfzone.Response {
+	if r == nil {
+		return nil
+	}
+
+	return &cfzone.Response{StatusCode: r.StatusCode, ContentType: r.ContentType, Content: r.Content}
+}
+
+// Library is the block as cloudflare/zonespec's input; nil is a zone that
+// manages no custom rule.
+func (c *CustomRulesCfg) Library() *cfzone.CustomRules {
+	if c == nil {
+		return nil
+	}
+
+	out := &cfzone.CustomRules{Rules: make([]cfzone.CustomRule, 0, len(c.Rules))}
+	for i := range c.Rules {
+		r := &c.Rules[i]
+		out.Rules = append(out.Rules, cfzone.CustomRule{
+			Name: r.Name, Expression: r.Expression, Action: r.Action,
+			Response: r.Response.Library(), Disabled: r.Disabled,
+		})
+	}
+
+	return out
+}
+
+// validate refuses a custom rule block the library would refuse, at load, so a
+// bad rule fails CI and not an apply.
+func (c *CustomRulesCfg) validate(where string) error {
+	if c == nil {
+		return nil
+	}
+
+	if err := (&cfzone.Args{ZoneID: "validate", CustomRules: c.Library()}).Validate(); err != nil {
+		return fmt.Errorf("%s: %w", where, err)
+	}
+
+	return nil
 }
 
 // validate refuses a rate limit block the zone's plan does not allow (the

@@ -56,7 +56,8 @@ zones:
     cache: {respect_origin_browser_ttl: true}               # hosts are derived, never written
     public_cache: {host: <name>, ttl: 5m}                   # needs cache
     trusted_clients: {hosts: [...], ranges: [...], skip: [...]}   # skip default: bot and rate-limit checks only
-    rate_limits: {plan: pro, rules: [{name, endpoints: [{host, path | path_prefix, methods}], characteristics, period, requests, mitigation_timeout, action}]}
+    rate_limits: {plan: pro, rules: [{name, endpoints: [{host, path | path_prefix, methods}], characteristics, period, requests, mitigation_timeout, action, response: {status_code, content_type, content}}]}
+    custom_rules: {rules: [{name, expression, action, response: {status_code, content_type, content}, disabled}]}   # the http_request_firewall_custom phase, after the trusted_clients skip rule
     managed_waf: {enabled: true}                            # hosts are derived, never written; scope: zone covers the whole zone less opt-outs; or the older {hosts: [exact...]} | {whole_zone: true}
     ssl_mode_rules: {<host>: full | strict}
     ssl_mode_rule_refs: {<host>: <32 hex>}
@@ -80,7 +81,14 @@ root:                         # the legacy_names account's rotations; a child le
 Every hostname a zone block names must be a lowercase exact name inside that
 zone (and trusted clients, rate limit endpoints, managed WAF hosts and records
 are held to the zone component's own checks, so a bad row fails at load and not
-at apply). Trusted-client ranges must have no host bits and may not be the
+at apply). A `custom_rules` block owns the zone's `http_request_firewall_custom`
+phase (a rule added in the dashboard is replaced); each rule is an `expression`
+and an `action` (`block`, `managed_challenge`, `js_challenge` or `challenge`),
+and a rule with action `block` may carry a `response` (a 4xx `status_code`, a
+`content_type` of `application/json`, `text/html`, `text/plain` or `text/xml`,
+and a `content` of at most 2048 bytes, valid JSON for `application/json`). A
+`rate_limits` rule with action `block` takes the same `response`, in place of
+Cloudflare's 429 page. Trusted-client ranges must have no host bits and may not be the
 whole address space; HSTS is never preloaded and is refused until
 `always_use_https` is on.
 
@@ -477,6 +485,7 @@ none by hand:
 | `public_cache` | `rules.PublicPathsCache(host, ttl).Contribution()` |
 | `ssl_mode_rules` | one `rules.SSLMode` per host, sorted; the rule ref is `ssl_mode_rule_refs[host]` or `ssl-mode-<host>` (`Zone.SSLModeRef`) |
 | `rate_limits` | `rules.RateLimits` |
+| `custom_rules` | `rules.CustomRules` (ordered after `trusted_clients`' skip rule) |
 | `trusted_clients` | `rules.TrustedClients` |
 | `managed_waf` | `rules.ManagedWAF` |
 
@@ -485,7 +494,7 @@ which the zone component takes as `zonespec.Args.Cache`) and the settings that
 are not rules (`always_use_https`, `hsts`, `total_tls`, `min_tls_version`,
 `records`), and `redirects`, which the zone component takes as its own block
 (`zonespec.Args.Redirects`). A caller that passes these contributions must not also pass the
-same blocks as `zonespec.Args.RateLimits`, `TrustedClients` or `ManagedWAF`.
+same blocks as `zonespec.Args.RateLimits`, `CustomRules`, `TrustedClients` or `ManagedWAF`.
 The `Library` methods (`RateLimitsCfg`, `TrustedClientsCfg`, `HSTSCfg`,
 `ManagedWAFCfg`, `Zone.RecordsLibrary`, `Zone.RedirectsLibrary`) convert one
 block to the zone component's input.

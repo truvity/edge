@@ -46,6 +46,7 @@ func RateLimits(plan string, rows []zonespec.RateLimitRule) (Contribution, error
 			Description: r.Name,
 			Action:      r.Action,
 			Expression:  r.MatchExpression(),
+			Params:      Params{Response: responseParams(r.Response)},
 			RateLimit: &RateLimit{
 				Characteristics:    r.CharacteristicList(),
 				Period:             r.Period,
@@ -53,6 +54,63 @@ func RateLimits(plan string, rows []zonespec.RateLimitRule) (Contribution, error
 				MitigationTimeout:  r.MitigationTimeout,
 				CountingExpression: r.CountingExpression,
 			},
+		})
+	}
+
+	return c, nil
+}
+
+// responseParams is a custom response as the rule's action parameters; nil
+// is no response.
+func responseParams(r *zonespec.Response) *ResponseParams {
+	if r == nil {
+		return nil
+	}
+
+	return &ResponseParams{StatusCode: r.StatusCode, ContentType: r.ContentType, Content: r.Content}
+}
+
+// CustomRules is the zone's custom firewall rules: one rule per row in the
+// http_request_firewall_custom phase, in the order given, after the trusted
+// clients' skip rule (OrderCustomRules). Each rule's ref is "custom-" and its
+// name's slug, so renaming a rule keeps its position and changes its ref only
+// by what the name's letters and digits change. An unmanaged block (nil) is a
+// contribution with no rules; a block with no rules is the policy of no
+// custom rule.
+func CustomRules(rows *zonespec.CustomRules) (Contribution, error) {
+	c := Contribution{Source: "custom-rules", Phase: PhaseFirewallCustom, Order: OrderCustomRules}
+	if !rows.Managed() {
+		return c, nil
+	}
+
+	if err := (&zonespec.Args{ZoneID: validationZone, CustomRules: rows}).Validate(); err != nil {
+		return Contribution{}, err
+	}
+
+	byRef := map[string]string{}
+
+	for i := range rows.Rules {
+		r := &rows.Rules[i]
+
+		slug := refSlug(r.Name)
+		if slug == "" {
+			return Contribution{}, fmt.Errorf("rules: custom rule %q has no letter or digit to name its rule by", r.Name)
+		}
+
+		ref := "custom-" + slug
+		if prev, dup := byRef[ref]; dup {
+			return Contribution{}, fmt.Errorf("rules: custom rules %q and %q both make the rule ref %q: rename one", prev, r.Name, ref)
+		}
+
+		byRef[ref] = r.Name
+
+		c.Rules = append(c.Rules, Rule{
+			Ref:         ref,
+			Description: r.Name,
+			Action:      r.Action,
+			Expression:  r.Expression,
+			Disabled:    r.Disabled,
+			Params:      Params{Response: responseParams(r.Response)},
 		})
 	}
 

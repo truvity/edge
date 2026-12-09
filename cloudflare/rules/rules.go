@@ -27,6 +27,8 @@ type (
 	ExecuteParams = rulespec.ExecuteParams
 	// RedirectParams is rulespec.RedirectParams.
 	RedirectParams = rulespec.RedirectParams
+	// ResponseParams is rulespec.ResponseParams.
+	ResponseParams = rulespec.ResponseParams
 	// Params is rulespec.Params.
 	Params = rulespec.Params
 	// RateLimit is rulespec.RateLimit.
@@ -59,6 +61,10 @@ func Phases() []Phase {
 const (
 	// OrderHostsCache places the zone's cacheable-hosts rule.
 	OrderHostsCache = 100
+	// OrderCustomRules places the zone's custom firewall rules, after the
+	// trusted clients' skip rule (OrderHostsCache) so that a trusted client
+	// is let through before a custom rule can block it.
+	OrderCustomRules = 200
 	// OrderBypass is where Assemble puts the catch-all bypass rule.
 	OrderBypass = 500
 	// OrderPathCaches places rules that cache part of a host that

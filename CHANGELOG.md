@@ -5,6 +5,13 @@ heading here is a patch cut automatically for dependency bumps alone; its
 GitHub Release lists them. The chart and the Go module are released
 together at every version.
 
+## Unreleased
+
+### Added
+
+- **`cloudflare/zone`, `cloudflare/zonespec`, `cloudflare/config`: custom firewall rules (`CustomRules`, `custom_rules`).** A block of rules in the zone's `http_request_firewall_custom` phase, each a `name`, an `expression` and an `action` (`block`, `managed_challenge`, `js_challenge` or `challenge`; `log` is Enterprise-only and refused), in evaluation order after the `trusted_clients` skip rule, so a trusted client is let through before a custom rule can block it. A rule's ref is `custom-<name slug>`; `disabled` keeps it and turns it off. As for `rate_limits`, a declared block owns the phase: a rule added in the dashboard is replaced on the next apply. No block, no change: every existing render and plan is as before. See [docs/cloudflare/config.md](docs/cloudflare/config.md).
+- **`cloudflare/zone`, `cloudflare/zonespec`, `cloudflare/config`: a custom response (`Response`, `response`).** A rule with action `block`, in `custom_rules` or in `rate_limits`, may answer with a response of its own instead of Cloudflare's block page: a 4xx `statusCode`, a `contentType` (`application/json`, `text/html`, `text/plain` or `text/xml`) and a `content` of 1 to 2048 bytes of valid UTF-8, valid JSON for `application/json`. Refused with any action but `block`. `rulespec.Params.Response` carries it to the provider's `action_parameters.response`. Absent by default: a rule without one renders as before.
+
 ## v4.20.0
 
 ### Fixed
