@@ -104,6 +104,7 @@ exception.
 | a `rateLimits.plan` other than `free`, `pro`, `business` | limits guessed from no plan at all |
 | more `rateLimits.rules` than the plan allows (Pro: 2) | an apply Cloudflare rejects after the earlier resources are changed |
 | a rule with neither `endpoints` nor `expression`, or both | a rule that matches everything, or two answers to one question |
+| a free-plan `rateLimits` rule with `endpoints` (they match `http.host`) or an `expression` naming any field but `http.request.uri.path` and `cf.client.bot` | a rule the API refuses during the apply: Free allows only URI Path and Verified Bot in the expression |
 | a `period`, `mitigationTimeout`, `characteristics` entry, `countingExpression` or `methods` the plan does not offer, or a `log` action | a rule the API refuses during the apply, or one that silently behaves differently (every method counted) |
 | a challenge action with a non-zero `mitigationTimeout`, or a block with none | the API's own throttling rule, found during the apply |
 | an endpoint host that is upper-case, wildcarded or has a quote, or a path with a quote, backslash, query string or non-ASCII | a rule that matches nothing, or something nobody meant, through an unescaped character |
