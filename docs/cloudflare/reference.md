@@ -698,7 +698,7 @@ are replaced. Writing the ruleset needs `Zone WAF Write` on the zone
 | --- | --- | --- |
 | `Name` | `name` | required, unique; the rule's description |
 | `Endpoints` | `endpoints` | host and path pairs the rule protects (below); a request matching ANY of them is counted |
-| `Expression` | `expression` | a hand-written Cloudflare expression, instead of `endpoints`; passed through (length checked, and on plans without the method field a mention of it is refused) |
+| `Expression` | `expression` | a hand-written Cloudflare expression, instead of `endpoints`; passed through (length checked, and on plans without the method field a mention of it is refused). On free only `http.request.uri.path` (URI Path) and `cf.client.bot` (Verified Bot) may appear: any other field, and any `endpoints` (they match `http.host`), is refused |
 | `CountingExpression` | `countingExpression` | business and above: count something other than what the rule matches. Refused on free and pro |
 | `Characteristics` | `characteristics` | the counter's key. Empty is `ip.src`. `cf.colo.id` is added for you, as the API requires it. Free and Pro: `ip.src` only. Business: `ip.src` or `cf.unique_visitor_id` |
 | `Period` | `period` | counting window, seconds. Free 10; Pro 10 or 60; Business 10, 60, 120, 300, 600 |
