@@ -2,7 +2,9 @@ package account
 
 import (
 	"fmt"
+	"slices"
 	"sort"
+	"strings"
 
 	"github.com/pulumi/pulumi/sdk/v3/go/pulumi"
 )
@@ -142,6 +144,94 @@ func ZonePolicies(zoneIDs ...string) []ChildTokenPolicy {
 	}
 
 	return policies
+}
+
+// CoalesceZonePolicies folds the zone policies of policies that grant the
+// same permission groups into one ZonesScope policy each, so a token over
+// many zones stays under Cloudflare's cap of 10 policies per token (a PUT
+// with more answers 400, code 12142). It grants exactly what policies
+// grants: Cloudflare unions a token's allow policies, and one policy over
+// several zones is the same grant as one policy per zone.
+//
+// A policy is a zone policy when its Scope is a ZoneScope or a ZonesScope;
+// two zone policies are folded when their PermissionGroups hold the same
+// names (order and repeats aside). The folded policy takes the place, and
+// the PermissionGroups, of the first of them, and lists every zone once, in
+// order of appearance. A group of one zone is written as a ZoneScope, so a
+// zone with no partner keeps the policy it had. Every other policy
+// (WholeAccountScope, R2BucketScope, a nil Scope) is returned unchanged, in
+// its place. policies itself is not modified.
+//
+// It is opt-in: no helper of this package calls it, so EdgePolicies and the
+// rest return one policy per zone, as before. Wrap them to coalesce:
+//
+//	account.CoalesceZonePolicies(account.EdgePoliciesWithWAF(waf, zones...))
+//
+// A ZoneScope or ZonesScope that ChildTokenConfig.Validate would refuse (a
+// bad zone id) is folded all the same; Validate still refuses the result.
+func CoalesceZonePolicies(policies []ChildTokenPolicy) []ChildTokenPolicy {
+	if policies == nil {
+		return nil
+	}
+
+	type group struct {
+		at    int
+		zones []string
+		seen  map[string]bool
+	}
+
+	out := make([]ChildTokenPolicy, 0, len(policies))
+	groups := map[string]*group{}
+
+	for _, p := range policies {
+		var zones []string
+
+		switch s := p.Scope.(type) {
+		case ZoneScope:
+			zones = []string{s.ZoneID}
+		case ZonesScope:
+			zones = s.ZoneIDs
+		default:
+			out = append(out, p)
+
+			continue
+		}
+
+		key := permissionGroupSetKey(p.PermissionGroups)
+
+		g, ok := groups[key]
+		if !ok {
+			g = &group{at: len(out), seen: map[string]bool{}}
+			groups[key] = g
+			out = append(out, ChildTokenPolicy{PermissionGroups: slices.Clone(p.PermissionGroups)})
+		}
+
+		for _, z := range zones {
+			if !g.seen[z] {
+				g.seen[z] = true
+				g.zones = append(g.zones, z)
+			}
+		}
+	}
+
+	for _, g := range groups {
+		if len(g.zones) == 1 {
+			out[g.at].Scope = ZoneScope{ZoneID: g.zones[0]}
+		} else {
+			out[g.at].Scope = ZonesScope{ZoneIDs: g.zones}
+		}
+	}
+
+	return out
+}
+
+// permissionGroupSetKey names a PermissionGroups list as a set: sorted, each
+// name once.
+func permissionGroupSetKey(groups []string) string {
+	set := slices.Clone(groups)
+	slices.Sort(set)
+
+	return strings.Join(slices.Compact(set), "\x00")
 }
 
 // EdgePoliciesWithRedirects is EdgePolicies plus one "Dynamic URL Redirects

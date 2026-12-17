@@ -500,6 +500,7 @@ func TestSharedPermissionGroupNameBucketScopeFails(t *testing.T) {
 func TestPermissionGroupScope(t *testing.T) {
 	assert.Equal(t, "com.cloudflare.api.account", PermissionGroupScope(WholeAccountScope{}))
 	assert.Equal(t, "com.cloudflare.api.account.zone", PermissionGroupScope(ZoneScope{ZoneID: "0123456789abcdef0123456789abcdef"}))
+	assert.Equal(t, "com.cloudflare.api.account.zone", PermissionGroupScope(ZonesScope{ZoneIDs: []string{keyTestZone, keyTestZone2}}))
 	assert.Empty(t, PermissionGroupScope(R2BucketScope{Bucket: "example-bucket"}))
 	assert.Empty(t, PermissionGroupScope(nil))
 
@@ -582,6 +583,19 @@ func TestChildTokenConfigValidate(t *testing.T) {
 			},
 			"jurisdiction",
 		},
+		{"zones scope empty", func(c *ChildTokenConfig) { c.Policies[0].Scope = ZonesScope{} }, "policy 0: zones scope: at least one zone id is required"},
+		{
+			"zones scope bad id",
+			func(c *ChildTokenConfig) { c.Policies[0].Scope = ZonesScope{ZoneIDs: []string{keyTestZone, "abc123"}} },
+			`zoneIds[1] "abc123" must be a 32-character lowercase hex string`,
+		},
+		{
+			"zones scope duplicate",
+			func(c *ChildTokenConfig) {
+				c.Policies[0].Scope = ZonesScope{ZoneIDs: []string{keyTestZone, keyTestZone}}
+			},
+			"is listed twice",
+		},
 		{"expiresOn not RFC3339", func(c *ChildTokenConfig) { c.ExpiresOn = "yesterday" }, "not RFC3339"},
 		{"expiresOn in the past", func(c *ChildTokenConfig) { c.ExpiresOn = "2000-01-01T00:00:00Z" }, "must be in the future"},
 		{"rotation bad characters", func(c *ChildTokenConfig) { c.Rotation = "not a valid name!" }, "rotation"},
@@ -594,6 +608,50 @@ func TestChildTokenConfigValidate(t *testing.T) {
 			assert.Contains(t, err.Error(), tc.want)
 		})
 	}
+}
+
+// One ZonesScope policy is one policy on the token, its groups resolved once
+// (narrowed as a zone policy), its resources one key per zone; the other
+// scopes on the same token render exactly the bytes they always did.
+func TestZonesScopedToken(t *testing.T) {
+	m := newChildTokenMocks()
+
+	err := pulumi.RunErr(func(ctx *pulumi.Context) error {
+		acct := withProvider(t, ctx, "example-account-id")
+		_, err := NewChildToken(ctx, "ci-token", acct, ChildTokenConfig{
+			Name: "ci-zones-token",
+			Policies: []ChildTokenPolicy{
+				{PermissionGroups: []string{"Workers KV Storage Write"}, Scope: WholeAccountScope{}},
+				{
+					PermissionGroups: []string{"DNS Write", "Access: Apps and Policies Write"},
+					Scope:            ZonesScope{ZoneIDs: []string{keyTestZone, keyTestZone3, keyTestZone2}},
+				},
+				{PermissionGroups: []string{"Zone Settings Write"}, Scope: ZoneScope{ZoneID: keyTestZone}},
+				{PermissionGroups: []string{"Workers R2 Storage Bucket Item Write"}, Scope: R2BucketScope{Bucket: "example-bucket"}},
+			},
+		})
+
+		return err
+	}, pulumi.WithMocks("proj", "stack", m))
+	require.NoError(t, err)
+
+	policies := m.res[accountTokenType+"/ci-token"]["policies"].ArrayValue()
+	require.Len(t, policies, 4, "a ZonesScope policy is one policy, however many zones it names")
+
+	resources := func(i int) string { return policies[i].ObjectValue()["resources"].StringValue() }
+
+	assert.Equal(t, `{"com.cloudflare.api.account.example-account-id":"*"}`, resources(0))
+	assert.Equal(t, `{"com.cloudflare.api.account.zone.`+keyTestZone2+`":"*",`+
+		`"com.cloudflare.api.account.zone.`+keyTestZone3+`":"*",`+
+		`"com.cloudflare.api.account.zone.`+keyTestZone+`":"*"}`, resources(1))
+	assert.Equal(t, `{"com.cloudflare.api.account.zone.`+keyTestZone+`":"*"}`, resources(2))
+	assert.Equal(t, `{"com.cloudflare.edge.r2.bucket.example-account-id_default_example-bucket":"*"}`, resources(3))
+
+	groups := policies[1].ObjectValue()["permissionGroups"].ArrayValue()
+	require.Len(t, groups, 2)
+	assert.Equal(t, "group-dns-write-id", groups[0].ObjectValue()["id"].StringValue())
+	assert.Equal(t, "group-access-zone-id", groups[1].ObjectValue()["id"].StringValue(),
+		"a name Cloudflare defines at both scopes resolves to the zone-scoped group for a ZonesScope policy")
 }
 
 func TestChildTokenConfigValidateAcceptsAWellFormedConfig(t *testing.T) {

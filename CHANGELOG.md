@@ -5,6 +5,12 @@ heading here is a patch cut automatically for dependency bumps alone; its
 GitHub Release lists them. The chart and the Go module are released
 together at every version.
 
+## Unreleased
+
+### Added
+
+- **`cloudflare/account`: `ZonesScope`, one token policy over several zones.** `ZonesScope{ZoneIDs: []string{...}}` writes one `com.cloudflare.api.account.zone.<id>` key per zone into the one policy's `resources` map, the same grant as one `ZoneScope` policy per zone with the same groups. Cloudflare allows at most 10 policies on a token (code 12142), and the zone helpers write one per zone, so a token over many zones hit the cap. `ZoneIDs` must be non-empty, each a 32-character lowercase hex id, none twice; its groups narrow as a zone policy's. `account.ResourceKeys` and `account.Resources` return any scope's keys and `resources` map; `account.ResourceKey` is unchanged for a single-resource scope and refuses a `ZonesScope` of more than one zone. `cloudflare/prototypes`, `cloudflare/presettoken`'s break-glass mint and `cloudflare/presets`' `Documents` now write the map through `account.Resources`, so a `ZonesScope` policy reaches each as one policy. `account.CoalesceZonePolicies(policies)` folds the zone policies that grant the same groups into one `ZonesScope` each, and is opt-in: `EdgePolicies`, `ZonePolicies`, the other helpers and every preset kind still write one `ZoneScope` policy per zone, and every existing policy renders byte-identical. See [docs/cloudflare/reference.md](docs/cloudflare/reference.md#newchildtoken).
+
 ## v4.21.0
 
 ### Added

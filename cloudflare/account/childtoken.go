@@ -75,10 +75,11 @@ func rotationValid(value string) bool {
 }
 
 type (
-	// ChildTokenScope names the ONE Cloudflare resource a ChildTokenPolicy's
+	// ChildTokenScope names the Cloudflare resources a ChildTokenPolicy's
 	// permission groups apply to — Cloudflare's own "resource key" concept
 	// (https://developers.cloudflare.com/fundamentals/api/how-to/create-via-api/,
-	// accessed 2026-09-28). Its methods are unexported, so only a type
+	// accessed 2026-09-28). Every scope but ZonesScope names exactly one
+	// resource. Its methods are unexported, so only a type
 	// defined in this package can implement it: a caller cannot spell a
 	// scope this package has not reviewed, and a nil Scope is the only way
 	// ChildTokenConfig.Validate can see an "unknown" one.
@@ -86,10 +87,11 @@ type (
 		// validate reports the first problem with the scope's own fields,
 		// before an account id is known.
 		validate() error
-		// resourceKey returns the resource key naming this scope for
-		// accountID, Cloudflare's own name for the resource a token
-		// policy's Resources map grants against.
-		resourceKey(accountID string) (string, error)
+		// resourceKeys returns the resource keys naming this scope for
+		// accountID, in order, Cloudflare's own names for the resources a
+		// token policy's Resources map grants against: one key for every
+		// scope but ZonesScope, one per zone for ZonesScope.
+		resourceKeys(accountID string) ([]string, error)
 	}
 
 	// WholeAccountScope scopes a policy's permission groups to the WHOLE
@@ -107,6 +109,21 @@ type (
 		// ZoneID the policy is scoped to. Required; Cloudflare's own zone
 		// ids are 32-character lowercase hex strings (see zoneIDPattern).
 		ZoneID string
+	}
+
+	// ZonesScope scopes a policy's permission groups to every zone in
+	// ZoneIDs: ONE policy whose Resources map holds one
+	// "com.cloudflare.api.account.zone.<ZONE_ID>" key per zone. It grants
+	// exactly what one ZoneScope policy per zone with the same permission
+	// groups grants (Cloudflare unions a token's allow policies), in one of
+	// the at most 10 policies Cloudflare allows on a token instead of one
+	// per zone. See CoalesceZonePolicies to fold existing per-zone policies
+	// into it.
+	ZonesScope struct {
+		// ZoneIDs the policy is scoped to, in order. Required, non-empty,
+		// no zone id twice; each is a Cloudflare zone id (a 32-character
+		// lowercase hex string, as ZoneScope.ZoneID).
+		ZoneIDs []string
 	}
 
 	// R2BucketScope scopes a policy's permission groups to exactly one R2
@@ -136,8 +153,9 @@ type (
 		// "Account API Tokens Read" nor "Account API Tokens Write" may
 		// appear here (see the constants above).
 		PermissionGroups []string
-		// Scope is the one resource PermissionGroups applies to. Required.
-		// One of WholeAccountScope{}, ZoneScope{...} or R2BucketScope{...}.
+		// Scope is the resource (or, for ZonesScope, the zones)
+		// PermissionGroups applies to. Required. One of WholeAccountScope{},
+		// ZoneScope{...}, ZonesScope{...} or R2BucketScope{...}.
 		Scope ChildTokenScope
 	}
 
@@ -198,8 +216,8 @@ func (WholeAccountScope) validate() error { return nil }
 // https://developers.cloudflare.com/fundamentals/api/how-to/create-via-api/
 // (accessed 2026-09-28), which shows this exact template scoping a policy
 // to one whole account.
-func (WholeAccountScope) resourceKey(accountID string) (string, error) {
-	return fmt.Sprintf("com.cloudflare.api.account.%s", accountID), nil
+func (WholeAccountScope) resourceKeys(accountID string) ([]string, error) {
+	return []string{fmt.Sprintf("com.cloudflare.api.account.%s", accountID)}, nil
 }
 
 func (s ZoneScope) validate() error {
@@ -219,8 +237,49 @@ func (s ZoneScope) validate() error {
 // and ignored here, exactly as cloudflare/r2's own bucket resource key (which
 // DOES need the account id, since a bucket name is only unique within its
 // account) takes it.
-func (s ZoneScope) resourceKey(string) (string, error) {
-	return fmt.Sprintf("com.cloudflare.api.account.zone.%s", s.ZoneID), nil
+func (s ZoneScope) resourceKeys(string) ([]string, error) {
+	return []string{zoneResourceKey(s.ZoneID)}, nil
+}
+
+func zoneResourceKey(zoneID string) string {
+	return fmt.Sprintf("com.cloudflare.api.account.zone.%s", zoneID)
+}
+
+func (s ZonesScope) validate() error {
+	if len(s.ZoneIDs) == 0 {
+		return fmt.Errorf("zones scope: at least one zone id is required")
+	}
+
+	seen := make(map[string]bool, len(s.ZoneIDs))
+
+	for i, id := range s.ZoneIDs {
+		if !zoneIDValid(id) {
+			return fmt.Errorf("zones scope: zoneIds[%d] %q must be a 32-character lowercase hex string", i, id)
+		}
+
+		if seen[id] {
+			return fmt.Errorf("zones scope: zoneIds[%d] %q is listed twice", i, id)
+		}
+
+		seen[id] = true
+	}
+
+	return nil
+}
+
+// resourceKeys: one "com.cloudflare.api.account.zone.<ZONE_ID>" per zone,
+// in ZoneIDs order — ZoneScope's key, once per zone. A token policy's
+// Resources is a map, and Cloudflare's own example of creating a token
+// (https://developers.cloudflare.com/fundamentals/api/how-to/create-via-api/)
+// scopes one policy to several zones this way. Like ZoneScope, the account
+// id plays no part.
+func (s ZonesScope) resourceKeys(string) ([]string, error) {
+	keys := make([]string, 0, len(s.ZoneIDs))
+	for _, id := range s.ZoneIDs {
+		keys = append(keys, zoneResourceKey(id))
+	}
+
+	return keys, nil
 }
 
 func (s R2BucketScope) validate() error {
@@ -243,13 +302,13 @@ func (s R2BucketScope) validate() error {
 // same page for the same key). This is cloudflare/r2's pre-existing resource
 // key, generalised here so any caller — not just cloudflare/r2 — can scope a
 // child token to one bucket.
-func (s R2BucketScope) resourceKey(accountID string) (string, error) {
+func (s R2BucketScope) resourceKeys(accountID string) ([]string, error) {
 	jurisdiction := s.Jurisdiction
 	if jurisdiction == "" {
 		jurisdiction = "default"
 	}
 
-	return fmt.Sprintf("com.cloudflare.edge.r2.bucket.%s_%s_%s", accountID, jurisdiction, s.Bucket), nil
+	return []string{fmt.Sprintf("com.cloudflare.edge.r2.bucket.%s_%s_%s", accountID, jurisdiction, s.Bucket)}, nil
 }
 
 // Validate reports the first problem with cfg. New calls this before
@@ -281,7 +340,7 @@ func (cfg *ChildTokenConfig) Validate() error {
 
 		if p.Scope == nil {
 			return fmt.Errorf("account: child token: policy %d: scope is unset or unknown — pass account.WholeAccountScope{}, "+
-				"account.ZoneScope{...} or account.R2BucketScope{...}", i)
+				"account.ZoneScope{...}, account.ZonesScope{...} or account.R2BucketScope{...}", i)
 		}
 
 		if err := p.Scope.validate(); err != nil {
@@ -399,9 +458,9 @@ const (
 // PermissionGroupScope returns the permission-group scope (one of the
 // constants above) that a policy over scope needs, to tell apart two groups
 // Cloudflare gives the same name: PermissionGroupScopeAccount for
-// WholeAccountScope, PermissionGroupScopeZone for ZoneScope. It returns ""
-// for any other scope (R2BucketScope, or nil): such a policy is not
-// narrowed, so a name with more than one exact match stays refused as
+// WholeAccountScope, PermissionGroupScopeZone for ZoneScope and ZonesScope.
+// It returns "" for any other scope (R2BucketScope, or nil): such a policy
+// is not narrowed, so a name with more than one exact match stays refused as
 // ambiguous, exactly as before. A name with one exact match never consults
 // the scope at all, so every policy that resolved before resolves to the
 // same id now.
@@ -409,7 +468,7 @@ func PermissionGroupScope(scope ChildTokenScope) string {
 	switch scope.(type) {
 	case WholeAccountScope:
 		return PermissionGroupScopeAccount
-	case ZoneScope:
+	case ZoneScope, ZonesScope:
 		return PermissionGroupScopeZone
 	default:
 		return ""
@@ -503,12 +562,12 @@ func NewChildToken(ctx *pulumi.Context, name string, acct *Account, cfg ChildTok
 			groups = append(groups, &cloudflare.AccountTokenPolicyPermissionGroupArgs{Id: pulumi.String(id)})
 		}
 
-		key, err := p.Scope.resourceKey(acct.AccountID)
+		resourceMap, err := Resources(p.Scope, acct.AccountID)
 		if err != nil {
 			return nil, fmt.Errorf("account: child token %q: policy %d: %w", name, i, err)
 		}
 
-		resources, err := json.Marshal(map[string]string{key: "*"})
+		resources, err := json.Marshal(resourceMap)
 		if err != nil {
 			return nil, fmt.Errorf("account: child token %q: policy %d: %w", name, i, err)
 		}

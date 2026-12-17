@@ -867,12 +867,12 @@ func (p Preset) Documents() ([]PolicyDocument, error) {
 	out := make([]PolicyDocument, 0, len(p.Policies))
 
 	for i, pol := range p.Policies {
-		key, err := account.ResourceKey(pol.Scope, p.AccountID)
+		resources, err := account.Resources(pol.Scope, p.AccountID)
 		if err != nil {
 			return nil, fmt.Errorf("cloudflare preset %s: policy %d: %w", p.Name, i, err)
 		}
 
-		out = append(out, PolicyDocument{Groups: slices.Clone(pol.PermissionGroups), Resources: map[string]string{key: "*"}})
+		out = append(out, PolicyDocument{Groups: slices.Clone(pol.PermissionGroups), Resources: resources})
 	}
 
 	return out, nil
