@@ -5,6 +5,12 @@ heading here is a patch cut automatically for dependency bumps alone; its
 GitHub Release lists them. The chart and the Go module are released
 together at every version.
 
+## v4.21.0
+
+### Added
+
+- **`catalog`: `Project.Namespace`, for a project whose routes live in a namespace other than its name.** Empty means `Name`, as before; `Project.RouteNamespace()` returns the one in use. `DeriveGroups` reads that namespace as a business namespace, and the generated per-project group (`project_groups`) admits it; group names, overrides and `ListenerSetsFor` stay keyed by `Name`. A project that sets `Namespace` is business in that namespace only, so a platform namespace that merely shares its name stays platform. Several projects may share one namespace. A new optional field only: a project without it derives exactly as before. See [docs/gateway/reference.md](docs/gateway/reference.md#catalog-go-library).
+
 ## v4.20.1
 
 - Dependency updates.
