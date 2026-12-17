@@ -1,6 +1,7 @@
 package catalog_test
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -248,6 +249,95 @@ func TestDeriveGroupsRefusals(t *testing.T) {
 		}
 	})
 }
+
+func TestDeriveGroupsProjectNamespace(t *testing.T) {
+	serve := catalog.ListenerSetServe
+	kinds := catalog.RouteKinds()
+
+	for name, tc := range map[string]struct {
+		arrival    string
+		host       string
+		namespaces []string
+		consumers  map[string]string
+		want       *catalog.AllowedRoutes
+		wantErr    string
+	}{
+		"the project's namespace is business": {
+			arrival: catalog.ArrivalCloudflareTunnel, host: "a.dev.example.com", namespaces: []string{"v-a-c"},
+			want: ptr(catalog.NamespacesGrant([]string{"v-a-c"}, kinds)),
+		},
+		"the project's namespace on a wildcard admits by the coarse label": {
+			arrival: catalog.ArrivalCloudflareTunnel, host: "*.a.dev.example.com", namespaces: []string{"v-a-c"},
+			want: ptr(catalog.BusinessRouteGrant(groupsLabel)),
+		},
+		// The guard: a platform namespace named after the project is not the
+		// project's namespace, and is not business.
+		"a platform namespace named after the project is refused": {
+			arrival: catalog.ArrivalCloudflareTunnel, host: "a.dev.example.com", namespaces: []string{"a"},
+			wantErr: `route namespaces [a] are not projects`,
+		},
+		"a platform namespace named after the project is platform": {
+			arrival: catalog.ArrivalCloudflareTunnel, host: "*.a.dev.example.com", namespaces: []string{"a"},
+			consumers: map[string]string{"a": "a"},
+			want:      ptr(catalog.NamespaceGrant("a", kinds)),
+		},
+		"the project's namespace with a platform one": {
+			arrival: catalog.ArrivalCloudflareTunnel, host: "a.dev.example.com", namespaces: []string{"v-a-c", "some-platform-ns"},
+			wantErr: "cannot share a group",
+		},
+		"the project's name with its namespace": {
+			arrival: catalog.ArrivalCloudflareTunnel, host: "a.dev.example.com", namespaces: []string{"v-a-c", "a"},
+			wantErr: "cannot share a group",
+		},
+		"a longer name is not the namespace": {
+			arrival: catalog.ArrivalCloudflareTunnel, host: "a.dev.example.com", namespaces: []string{"v-a-c-x"},
+			wantErr: `route namespaces [v-a-c-x] are not projects`,
+		},
+		"a shorter name is not the namespace": {
+			arrival: catalog.ArrivalCloudflareTunnel, host: "a.dev.example.com", namespaces: []string{"v-a"},
+			wantErr: `route namespaces [v-a] are not projects`,
+		},
+		"a private group naming one namespace admits it by name": {
+			arrival: catalog.ArrivalPrivateClusterIP, host: "a.dev.example.private", namespaces: []string{"v-a-c"},
+			want: ptr(catalog.NamespaceGrant("v-a-c", kinds)),
+		},
+		"a private group naming a platform namespace is unchanged": {
+			arrival: catalog.ArrivalPrivateClusterIP, host: "a.dev.example.private", namespaces: []string{"a"},
+			want: ptr(catalog.NamespaceGrant("a", kinds)),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := &catalog.Config{Version: catalog.Version, Exposures: map[string]catalog.Exposure{
+				"public": {Class: "edge", Arrival: tc.arrival, Clusters: map[string]catalog.Cluster{"dev": {Groups: map[string]catalog.Group{
+					"a": {ListenerSet: serve, Domains: []catalog.Domain{{Host: tc.host}}, RouteNamespaces: tc.namespaces},
+				}}}},
+			}}
+
+			in := groupsInput()
+			in.Projects = []catalog.Project{{Name: "a", Namespace: "v-a-c"}}
+			in.PlatformConsumers = tc.consumers
+
+			got, err := c.DeriveGroups(in)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("want %q, got %v", tc.wantErr, err)
+				}
+
+				return
+			}
+
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if grant := group(t, got, "a").AllowedRoutes; !reflect.DeepEqual(grant, *tc.want) {
+				t.Fatalf("grant %+v, want %+v", grant, *tc.want)
+			}
+		})
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
 
 func TestListenerSetsFor(t *testing.T) {
 	c := groupsCatalog()

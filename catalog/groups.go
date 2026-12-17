@@ -94,8 +94,8 @@ type (
 		// derived exposure.
 		OriginZone string
 		// Projects are the projects whose namespaces are business
-		// namespaces. A route namespace that is a project is business; any
-		// other is platform.
+		// namespaces. A route namespace that is a project's route namespace
+		// (Project.RouteNamespace) is business; any other is platform.
 		Projects []Project
 		// PlatformConsumers names the platform groups that may take a
 		// ListenerSet, and the one namespace each group's routes live in.
@@ -184,9 +184,13 @@ func (c *Config) deriveGroups(in DeriveInput) ([]ExposureValue, []GroupValue, er
 		outGroups    []GroupValue
 	)
 
+	// Keyed by the namespace the project's routes live in, not by its name.
+	// A project that declares a Namespace matches that namespace ONLY, never
+	// also its name: a platform namespace that merely shares a project's name
+	// must not be read as business.
 	projects := map[string]Project{}
 	for _, project := range in.Projects {
-		projects[project.Name] = project
+		projects[project.RouteNamespace()] = project
 	}
 
 	// The ListenerSet takes the group's name, so two exposures with a

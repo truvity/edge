@@ -2,11 +2,17 @@ package catalog
 
 import "fmt"
 
-// Project is the part of a project the generation reads: its name, which is
-// also the namespace its routes live in, and the exact hostnames it is
-// served on. A hostname is served on the cluster named by its Environment.
+// Project is the part of a project the generation reads: its name, the
+// namespace its routes live in (its name unless Namespace says otherwise),
+// and the exact hostnames it is served on. A hostname is served on the
+// cluster named by its Environment.
 type Project struct {
-	Name      string
+	Name string
+	// Namespace is the namespace the project's routes live in, where that is
+	// not its name. Empty means Name. A project that sets it is a business
+	// project in that namespace only: a namespace that merely shares the
+	// project's name stays a platform namespace.
+	Namespace string
 	Endpoints []Endpoint
 	// ParentRefsSince is the first release of the project's chart that
 	// takes its routes' parents from a list the platform writes, for an
@@ -14,6 +20,16 @@ type Project struct {
 	// at or past it. Empty means every release does: the project's routes
 	// always take the parent the render gives them.
 	ParentRefsSince string
+}
+
+// RouteNamespace is the namespace the project's routes live in: Namespace if
+// it is set, else Name.
+func (p Project) RouteNamespace() string {
+	if p.Namespace != "" {
+		return p.Namespace
+	}
+
+	return p.Name
 }
 
 // Endpoint is one exact hostname of a project, in the order the project
@@ -179,7 +195,7 @@ func (c *Config) WithProjects(projects []Project) error {
 				clusterRow.Groups[name] = Group{
 					Description:     override.Description,
 					Domains:         domains,
-					RouteNamespaces: []string{project.Name},
+					RouteNamespaces: []string{project.RouteNamespace()},
 					ListenerSet:     ListenerSetServe,
 				}
 			}
