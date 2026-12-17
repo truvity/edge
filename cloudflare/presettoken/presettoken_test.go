@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -330,6 +331,55 @@ func TestProviderTokenBreakGlass(t *testing.T) {
 	if !strings.Contains(text, "BREAK-GLASS") || !strings.Contains(text, "child-id") ||
 		strings.Contains(text, "child-value") || strings.Contains(text, "root-value") {
 		t.Fatalf("banner %q", out)
+	}
+}
+
+// A ZonesScope policy is minted in break-glass as one policy whose resources
+// name every zone, its group narrowed as a zone policy's.
+func TestBreakGlassZonesScopePolicy(t *testing.T) {
+	t.Setenv(testBreakGlassEnv, "1")
+
+	const (
+		zoneA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		zoneB = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	)
+
+	cf := &fakeCloudflare{}
+	srv := httptest.NewServer(cf.handler(t))
+	t.Cleanup(srv.Close)
+
+	f := &fakeCLI{opOut: "root-value"}
+	useAPI(t, srv.URL)
+
+	banner, err := os.CreateTemp(t.TempDir(), "stderr")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	s := Source{Run: f.run, LookPath: nixPath, Now: func() time.Time { return now }, Stderr: banner}
+
+	req := Request{Preset: "example-dns", AccountID: testAccount, Policies: []account.ChildTokenPolicy{
+		{PermissionGroups: []string{"DNS Write"}, Scope: account.ZonesScope{ZoneIDs: []string{zoneA, zoneB}}},
+	}}
+
+	if _, err := s.Token(context.Background(), testCfg(), req); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(cf.created) != 1 {
+		t.Fatalf("%d tokens created", len(cf.created))
+	}
+
+	policies := cf.created[0]["policies"].([]any)
+	if len(policies) != 1 {
+		t.Fatalf("%d policies, want one", len(policies))
+	}
+
+	pol := policies[0].(map[string]any)
+	want := map[string]any{"com.cloudflare.api.account.zone." + zoneA: "*", "com.cloudflare.api.account.zone." + zoneB: "*"}
+
+	if res := pol["resources"].(map[string]any); !maps.Equal(res, want) {
+		t.Errorf("resources %v, want %v", res, want)
 	}
 }
 

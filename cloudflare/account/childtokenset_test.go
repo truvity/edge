@@ -297,3 +297,145 @@ func TestSecurityTxtPoliciesGrantOnlyZoneSettingsWrite(t *testing.T) {
 		assert.Equal(t, ZoneScope{ZoneID: id}, got[i].Scope)
 	}
 }
+
+func TestCoalesceZonePolicies(t *testing.T) {
+	const (
+		a = keyTestZone
+		b = keyTestZone2
+		c = keyTestZone3
+	)
+
+	edgeGroups := []string{"DNS Write", "SSL and Certificates Write", "Zone Settings Write", "Cache Settings Write", "Config Settings Write"}
+	tunnel := ChildTokenPolicy{PermissionGroups: []string{"Cloudflare Tunnel Write"}, Scope: WholeAccountScope{}}
+	bucket := ChildTokenPolicy{PermissionGroups: []string{"Workers R2 Storage Bucket Item Write"}, Scope: R2BucketScope{Bucket: "example-bucket"}}
+
+	for _, tc := range []struct {
+		name string
+		in   []ChildTokenPolicy
+		want []ChildTokenPolicy
+	}{
+		{"nil", nil, nil},
+		{"empty", []ChildTokenPolicy{}, []ChildTokenPolicy{}},
+		{
+			"edge with waf: one policy per group set",
+			EdgePoliciesWithWAF([]string{a, c}, a, b, c),
+			[]ChildTokenPolicy{
+				tunnel,
+				{PermissionGroups: edgeGroups, Scope: ZonesScope{ZoneIDs: []string{a, b, c}}},
+				{PermissionGroups: []string{"Zone WAF Write"}, Scope: ZonesScope{ZoneIDs: []string{a, c}}},
+			},
+		},
+		{
+			"a group of one zone stays a ZoneScope",
+			append(EdgePolicies(a, b), RedirectPolicies(b)...),
+			[]ChildTokenPolicy{
+				tunnel,
+				{PermissionGroups: edgeGroups, Scope: ZonesScope{ZoneIDs: []string{a, b}}},
+				{PermissionGroups: []string{PermDynamicRedirectsWrite}, Scope: ZoneScope{ZoneID: b}},
+			},
+		},
+		{
+			"same groups in another order fold; the first policy's order is kept",
+			[]ChildTokenPolicy{
+				{PermissionGroups: []string{"DNS Write", "Zone Settings Write"}, Scope: ZoneScope{ZoneID: a}},
+				bucket,
+				{PermissionGroups: []string{"Zone Settings Write", "DNS Write", "DNS Write"}, Scope: ZonesScope{ZoneIDs: []string{c, b}}},
+			},
+			[]ChildTokenPolicy{
+				{PermissionGroups: []string{"DNS Write", "Zone Settings Write"}, Scope: ZonesScope{ZoneIDs: []string{a, c, b}}},
+				bucket,
+			},
+		},
+		{
+			"a zone listed twice is listed once",
+			[]ChildTokenPolicy{
+				{PermissionGroups: []string{"DNS Write"}, Scope: ZoneScope{ZoneID: a}},
+				{PermissionGroups: []string{"DNS Write"}, Scope: ZoneScope{ZoneID: a}},
+				{PermissionGroups: []string{"DNS Write"}, Scope: ZonesScope{ZoneIDs: []string{b, a}}},
+			},
+			[]ChildTokenPolicy{{PermissionGroups: []string{"DNS Write"}, Scope: ZonesScope{ZoneIDs: []string{a, b}}}},
+		},
+		{
+			"different group sets never fold, even on the same zone",
+			[]ChildTokenPolicy{
+				{PermissionGroups: []string{"DNS Write"}, Scope: ZoneScope{ZoneID: a}},
+				{PermissionGroups: []string{"DNS Write", "Zone WAF Write"}, Scope: ZoneScope{ZoneID: a}},
+			},
+			[]ChildTokenPolicy{
+				{PermissionGroups: []string{"DNS Write"}, Scope: ZoneScope{ZoneID: a}},
+				{PermissionGroups: []string{"DNS Write", "Zone WAF Write"}, Scope: ZoneScope{ZoneID: a}},
+			},
+		},
+		{
+			"non-zone policies pass through in place",
+			[]ChildTokenPolicy{bucket, tunnel, {PermissionGroups: []string{"DNS Write"}, Scope: nil}},
+			[]ChildTokenPolicy{bucket, tunnel, {PermissionGroups: []string{"DNS Write"}, Scope: nil}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var before []ChildTokenPolicy
+			if tc.in != nil {
+				before = append([]ChildTokenPolicy{}, tc.in...)
+			}
+
+			got := CoalesceZonePolicies(tc.in)
+			assert.Equal(t, tc.want, got)
+			assert.Equal(t, before, tc.in, "the input is not modified")
+		})
+	}
+}
+
+// Coalescing grants the same zones, per permission group, as the per-zone
+// policies it replaces.
+func TestCoalesceZonePoliciesGrantsTheSame(t *testing.T) {
+	in := append(EdgePoliciesWithWAF([]string{keyTestZone3}, keyTestZone, keyTestZone2, keyTestZone3),
+		BotManagementPolicies(keyTestZone2)...)
+
+	grants := func(policies []ChildTokenPolicy) map[string]map[string]bool {
+		out := map[string]map[string]bool{}
+
+		for _, p := range policies {
+			keys, err := ResourceKeys(p.Scope, "example-account-id")
+			require.NoError(t, err)
+
+			for _, g := range p.PermissionGroups {
+				if out[g] == nil {
+					out[g] = map[string]bool{}
+				}
+
+				for _, k := range keys {
+					out[g][k] = true
+				}
+			}
+		}
+
+		return out
+	}
+
+	got := CoalesceZonePolicies(in)
+	assert.Len(t, in, 6)
+	assert.Len(t, got, 4)
+	assert.Equal(t, grants(in), grants(got))
+
+	cfg := ChildTokenConfig{Name: "coalesced", Policies: got}
+	require.NoError(t, cfg.Validate())
+}
+
+// The per-zone helpers are untouched: they still return one ZoneScope policy
+// per zone, and never a ZonesScope.
+func TestZoneHelpersStillOnePolicyPerZone(t *testing.T) {
+	zones := []string{keyTestZone, keyTestZone2}
+
+	for name, got := range map[string][]ChildTokenPolicy{
+		"ZonePolicies":          ZonePolicies(zones...),
+		"RedirectPolicies":      RedirectPolicies(zones...),
+		"BotManagementPolicies": BotManagementPolicies(zones...),
+		"SecurityTxtPolicies":   SecurityTxtPolicies(zones...),
+	} {
+		require.Len(t, got, 2, name)
+
+		for i, p := range got {
+			assert.Equal(t, ZoneScope{ZoneID: zones[i]}, p.Scope, name)
+		}
+	}
+}

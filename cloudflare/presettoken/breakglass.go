@@ -158,13 +158,13 @@ func (s Source) breakGlass(ctx context.Context, cfg Config, req Request) (Creden
 			groups = append(groups, map[string]string{"id": id})
 		}
 
-		key, err := account.ResourceKey(p.Scope, req.AccountID)
+		resources, err := account.Resources(p.Scope, req.AccountID)
 		if err != nil {
 			return Credential{}, fmt.Errorf("cloudflare break-glass %s: policy %d: %w", req.Preset, i, err)
 		}
 
 		policies = append(policies, map[string]any{
-			"effect": "allow", "permission_groups": groups, "resources": map[string]string{key: "*"},
+			"effect": "allow", "permission_groups": groups, "resources": resources,
 		})
 	}
 

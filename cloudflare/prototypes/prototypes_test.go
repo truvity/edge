@@ -180,6 +180,45 @@ func TestSharedGroupNameTakesThePolicyScope(t *testing.T) {
 	assert.Equal(t, "pg-access-zone", policies[1].ObjectValue()["permissionGroups"].ArrayValue()[0].ObjectValue()["id"].StringValue())
 }
 
+// A ZonesScope policy is one prototype policy whose resources name every
+// zone, its groups narrowed as a zone policy's; Validate takes it, and still
+// refuses a bad one.
+func TestZonesScopePolicyIsOnePolicyOverEveryZone(t *testing.T) {
+	rootEnv(t)
+
+	const otherZone = "00000000000000000000000000000002"
+
+	args := testArgs()
+	args.Presets = []Preset{{Name: "example-zones", Policies: []account.ChildTokenPolicy{
+		{PermissionGroups: []string{sharedGroup}, Scope: account.ZonesScope{ZoneIDs: []string{testZone, otherZone}}},
+	}}}
+	require.NoError(t, args.Validate())
+
+	m := newMocks()
+	err := pulumi.RunErr(func(ctx *pulumi.Context) error {
+		_, err := Deploy(ctx, args)
+
+		return err
+	}, pulumi.WithMocks("proj", "stack", m))
+	require.NoError(t, err)
+
+	policies := m.res[tokenType+"/prototype-example-zones"]["policies"].ArrayValue()
+	require.Len(t, policies, 1)
+
+	pol := policies[0].ObjectValue()
+	assert.Equal(t, `{"com.cloudflare.api.account.zone.`+otherZone+`":"*","com.cloudflare.api.account.zone.`+testZone+`":"*"}`,
+		pol["resources"].StringValue())
+	assert.Equal(t, "pg-access-zone", pol["permissionGroups"].ArrayValue()[0].ObjectValue()["id"].StringValue())
+
+	bad := testArgs()
+	bad.Presets = []Preset{{Name: "example-zones", Policies: []account.ChildTokenPolicy{
+		{PermissionGroups: []string{"DNS Write"}, Scope: account.ZonesScope{ZoneIDs: []string{testZone, testZone}}},
+	}}}
+	err = bad.Validate()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "listed twice")
+}
+
 // Without break-glass, or with a second credential, a stack config token or no
 // root at all, nothing is declared.
 func TestRefusesToRunWithoutTheRootFromTheEnvironment(t *testing.T) {

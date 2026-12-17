@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/truvity/edge/v4/cloudflare/account"
 )
 
 const (
@@ -273,5 +275,33 @@ func TestBotManagementZonesGrant(t *testing.T) {
 
 	for _, p := range p0 {
 		assert.NotContains(t, p.PermissionGroups, "Bot Management Write")
+	}
+}
+
+// A preset whose policy is a ZonesScope documents one policy with a key per
+// zone; the kinds themselves still build one ZoneScope policy per zone.
+func TestDocumentsOfAZonesScopePolicy(t *testing.T) {
+	p := Preset{Name: "example-zones", AccountID: acct1, Policies: []account.ChildTokenPolicy{
+		{PermissionGroups: []string{"DNS Write"}, Scope: account.ZonesScope{ZoneIDs: []string{zoneB, zoneA}}},
+		{PermissionGroups: []string{"Cloudflare Tunnel Write"}, Scope: account.WholeAccountScope{}},
+	}}
+
+	docs, err := p.Documents()
+	require.NoError(t, err)
+	assert.Equal(t, []PolicyDocument{
+		{Groups: []string{"DNS Write"}, Resources: map[string]string{
+			"com.cloudflare.api.account.zone." + zoneA: "*", "com.cloudflare.api.account.zone." + zoneB: "*",
+		}},
+		{Groups: []string{"Cloudflare Tunnel Write"}, Resources: map[string]string{"com.cloudflare.api.account." + acct1: "*"}},
+	}, docs)
+
+	table, err := Build(fixture(), StandardRows("umbrella", []string{"example:deploy"}, []string{"a.example"}, []string{"b.example"}))
+	require.NoError(t, err)
+
+	for _, preset := range table {
+		for _, pol := range preset.Policies {
+			_, multi := pol.Scope.(account.ZonesScope)
+			assert.False(t, multi, "%s: no kind builds a ZonesScope policy", preset.Name)
+		}
 	}
 }

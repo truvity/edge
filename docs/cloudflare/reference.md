@@ -172,7 +172,7 @@ ct, err := account.NewChildToken(ctx, "ci-token", acct, account.ChildTokenConfig
 | Field | Required | Notes |
 | --- | --- | --- |
 | `PermissionGroups` | yes, non-empty | permission group names, resolved BY NAME per account at apply time (see below); neither `"Account API Tokens Read"` nor `"Account API Tokens Write"` may appear here — see [safety.md](safety.md#child-tokens-never-hold-account-api-tokens) |
-| `Scope` | yes | the one resource `PermissionGroups` applies to: `WholeAccountScope{}`, `ZoneScope{ZoneID: "..."}` or `R2BucketScope{Jurisdiction: "...", Bucket: "..."}` |
+| `Scope` | yes | the resource `PermissionGroups` applies to: `WholeAccountScope{}`, `ZoneScope{ZoneID: "..."}`, `ZonesScope{ZoneIDs: []string{...}}` (several zones in one policy) or `R2BucketScope{Jurisdiction: "...", Bucket: "..."}` |
 
 The permission groups in one policy are resolved by name through the
 provider's ACCOUNT-scoped `getAccountApiTokenPermissionGroupsList` data
@@ -187,7 +187,7 @@ account-scoped and once zone-scoped (`Access: Apps and Policies Write`, seen
 2026-12-05). One exact match is taken as it always was; more than one is
 narrowed by the policy's `Scope` to the group whose `scopes` hold
 `com.cloudflare.api.account` (`WholeAccountScope`) or
-`com.cloudflare.api.account.zone` (`ZoneScope`), compared exactly, and is
+`com.cloudflare.api.account.zone` (`ZoneScope` and `ZonesScope`), compared exactly, and is
 still refused unless exactly one is left. An `R2BucketScope` policy is not
 narrowed. `account.LookupPermissionGroupIDForScope` is the same lookup for a
 caller that declares its own token resource (`cloudflare/prototypes`);
@@ -203,7 +203,20 @@ accessed 2026-09-28):
 | --- | --- |
 | `WholeAccountScope{}` | `com.cloudflare.api.account.<ACCOUNT_ID>` — every zone and account-level resource `acct` owns |
 | `ZoneScope{ZoneID}` | `com.cloudflare.api.account.zone.<ZONE_ID>` — exactly one zone. `ZoneID` must be Cloudflare's own 32-character lowercase hex zone id (confirmed against https://developers.cloudflare.com/api/resources/zones/, accessed 2026-09-28: the `zone_id` path parameter is `maxLength: 32`, and every example value on that page is a 32-character lowercase hex string) |
+| `ZonesScope{ZoneIDs}` | one `com.cloudflare.api.account.zone.<ZONE_ID>` per zone, all in the one policy's `Resources` map — the same grant as one `ZoneScope` policy per zone with the same groups, in one policy. `ZoneIDs` must be non-empty, each id shaped as `ZoneScope.ZoneID`, none listed twice |
 | `R2BucketScope{Jurisdiction, Bucket}` | `com.cloudflare.edge.r2.bucket.<ACCOUNT_ID>_<JURISDICTION>_<BUCKET_NAME>` — the same key `cloudflare/r2` has always used (see [its own reference section](#cloudflarer2)); `Jurisdiction` empty (or `"default"`) is an ordinary, non-jurisdictional bucket |
+
+Cloudflare allows at most 10 policies on one token (more is refused with a
+400, code 12142). The zone helpers below write one policy per zone, so a token
+over many zones reaches the cap; `ZonesScope` puts every zone that takes the
+same groups in one policy. `account.Resources(scope, accountID)` returns a
+policy's `Resources` map for any scope (`{key: "*"}` per key), and
+`account.ResourceKeys` its keys, for a caller that writes a policy outside
+Pulumi; `account.ResourceKey` still returns the one key of a single-resource
+scope and refuses a `ZonesScope` of more than one zone.
+`cloudflare/prototypes`, `cloudflare/presettoken`'s break-glass mint and
+`cloudflare/presets`' `Documents` write the map from `account.Resources`, so
+a `ZonesScope` policy reaches each of them as one policy.
 
 `ChildToken` outputs:
 
@@ -310,7 +323,22 @@ func R2BucketParentPolicies(jurisdiction, bucket string) []ChildTokenPolicy
 
 Each is a plain `[]ChildTokenPolicy` value: use it as `Policies` in a
 `ChildTokenConfig` directly, or edit the slice it returns before passing
-it on. No preset exists for a "status" or backup-tunnel-only child, since
+it on.
+
+```go
+func CoalesceZonePolicies(policies []ChildTokenPolicy) []ChildTokenPolicy
+```
+
+Every helper above writes one `ZoneScope` policy per zone, as it always has.
+`CoalesceZonePolicies` folds, in a copy, the zone policies (`ZoneScope` or
+`ZonesScope`) that grant the same permission groups (as a set) into one
+`ZonesScope` policy, at the place of the first of them and with every zone
+once, in order; a group of one zone stays a `ZoneScope`, and every other
+policy is returned unchanged in its place. The grant is the same; only the
+policy count drops, under Cloudflare's 10:
+`account.CoalesceZonePolicies(account.EdgePoliciesWithWAF(waf, zones...))` is
+at most three policies however many zones it names. It is opt-in: no helper
+calls it. No preset exists for a "status" or backup-tunnel-only child, since
 that grant is closer to an estate-specific trade-off (how much of `edge`'s
 own grant a backup token should be handed) than a shape this library can
 name once and reuse everywhere; write that one policy by hand.

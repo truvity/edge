@@ -169,7 +169,7 @@ func (a Args) Validate() error {
 		}
 
 		for i, pol := range p.Policies {
-			if _, err := account.ResourceKey(pol.Scope, a.AccountID); err != nil {
+			if _, err := account.ResourceKeys(pol.Scope, a.AccountID); err != nil {
 				return fmt.Errorf("prototypes: preset %q: policy %d: %w", p.Name, i, err)
 			}
 		}
@@ -246,12 +246,12 @@ func declare(ctx *pulumi.Context, args Args, p Preset) (*cf.AccountToken, error)
 			groups = append(groups, &cf.AccountTokenPolicyPermissionGroupArgs{Id: pulumi.String(id)})
 		}
 
-		key, err := account.ResourceKey(pol.Scope, args.AccountID)
+		resourceMap, err := account.Resources(pol.Scope, args.AccountID)
 		if err != nil {
 			return nil, fmt.Errorf("prototype %s: policy %d: %w", p.Name, i, err)
 		}
 
-		resources, err := json.Marshal(map[string]string{key: "*"})
+		resources, err := json.Marshal(resourceMap)
 		if err != nil {
 			return nil, err
 		}
