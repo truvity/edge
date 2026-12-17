@@ -709,7 +709,7 @@ exposures:
 ```go
 c, err := catalog.Load(fsys)          // refuses unknown keys
 err = c.WithProjects([]catalog.Project{{
-    Name: "shop",                     // also the namespace its routes live in
+    Name: "shop",                     // the namespace its routes live in, unless Namespace is set
     Endpoints: []catalog.Endpoint{{Environment: "dev", Hostname: "shop.dev.example.com"}}, // WAFOff: "reason" opts a hostname out of the managed WAF
 }})
 ```
@@ -718,6 +718,15 @@ With `project_groups`, every project that has an endpoint on a cluster the
 exposure runs on gets one group there, and an endpoint's `Environment` is the
 cluster it is served from. Call `WithProjects` once, before anything reads the
 groups; a catalog with `project_groups` is not validated until then.
+
+`Project.Namespace` is optional: it is the namespace the project's routes live
+in, for a project whose routes live in a namespace other than its name; empty
+means `Name`. The generated group and `DeriveGroups` use that namespace (see
+`Project.RouteNamespace`), while the group's name, the overrides and
+`ListenerSetsFor` stay keyed by `Name`. A project that sets `Namespace` is
+business in that namespace only, so a platform namespace that merely shares its
+name is still platform. Several projects may share one namespace.
+
 `NamespacesGrant` and `NamespaceGrant` write a ListenerSet's `allowedRoutes`
 by `kubernetes.io/metadata.name`, which nobody can relabel.
 

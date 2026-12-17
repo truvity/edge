@@ -1,6 +1,7 @@
 package catalog_test
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -155,6 +156,112 @@ func TestWithProjectsRefusals(t *testing.T) {
 				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
 			}
 		})
+	}
+}
+
+func TestWithProjectsAdmitsTheProjectsRouteNamespace(t *testing.T) {
+	ps := []catalog.Project{
+		{Name: "shop", Endpoints: []catalog.Endpoint{{Environment: "dev", Hostname: "shop.dev.example.com"}}},
+		{Name: "api", Namespace: "v-api-c", ParentRefsSince: "2.0.0", Endpoints: []catalog.Endpoint{{Environment: "dev", Hostname: "api.dev.example.com"}}},
+	}
+
+	c := load(t, fixture)
+	if err := c.WithProjects(ps); err != nil {
+		t.Fatal(err)
+	}
+
+	// The group keeps the project's name; what it admits is the namespace.
+	var api, shop catalog.NamedGroup
+
+	for _, g := range c.Groups("public", "dev") {
+		switch g.Name {
+		case "api":
+			api = g
+		case "shop-primary":
+			shop = g
+		}
+	}
+
+	if got := strings.Join(api.RouteNamespaces, ","); got != "v-api-c" {
+		t.Errorf("api route namespaces = %q, want v-api-c", got)
+	}
+
+	if got := strings.Join(shop.RouteNamespaces, ","); got != "shop" {
+		t.Errorf("shop route namespaces = %q, want its own name", got)
+	}
+
+	// The ListenerSet lookup stays keyed by the project's name.
+	in := groupsInput()
+	in.Projects = ps
+	in.PlatformConsumers = map[string]string{"console": "console"}
+
+	got, err := c.DeriveGroups(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	refs, err := got.ListenerSetsFor([]catalog.ProjectHost{{Project: "api", Hostname: "api.dev.example.com"}}, ps)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if refs["api"] != (catalog.ListenerSetRef{Name: "api", Namespace: "gw-system", ParentRefsSince: "2.0.0"}) {
+		t.Fatalf("refs: %+v", refs)
+	}
+
+	if _, ok := refs["v-api-c"]; ok {
+		t.Fatalf("refs are keyed by project name: %+v", refs)
+	}
+}
+
+// Components of one installation share a namespace, so projects sharing one
+// is valid input, not a clash.
+func TestWithProjectsAcceptsProjectsSharingANamespace(t *testing.T) {
+	ps := []catalog.Project{
+		{Name: "a", Namespace: "shared-ns", Endpoints: []catalog.Endpoint{{Environment: "dev", Hostname: "a.dev.example.com"}}},
+		{Name: "b", Namespace: "shared-ns", Endpoints: []catalog.Endpoint{{Environment: "dev", Hostname: "b.dev.example.com"}}},
+	}
+
+	c := load(t, `
+version: 1
+exposures:
+  public:
+    class: edge
+    arrival: cloudflare-tunnel
+    project_groups: {}
+    clusters:
+      dev: {}
+`)
+	if err := c.WithProjects(ps); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, g := range c.Groups("public", "dev") {
+		if g.Name != "a" && g.Name != "b" {
+			continue
+		}
+
+		if got := strings.Join(g.RouteNamespaces, ","); got != "shared-ns" {
+			t.Errorf("group %s route namespaces = %q, want shared-ns", g.Name, got)
+		}
+	}
+
+	// A group on the shared namespace is business.
+	in := groupsInput()
+	in.Projects = append(in.Projects, ps...)
+
+	cat := groupsCatalog()
+	cat.Exposures["public"].Clusters["dev"].Groups["both"] = catalog.Group{
+		ListenerSet: catalog.ListenerSetServe, Domains: []catalog.Domain{{Host: "both.dev.example.com"}}, RouteNamespaces: []string{"shared-ns"},
+	}
+
+	got, err := cat.DeriveGroups(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !reflect.DeepEqual(group(t, got, "both").AllowedRoutes, catalog.NamespacesGrant([]string{"shared-ns"}, catalog.RouteKinds())) {
+		t.Fatalf("both: %+v", group(t, got, "both").AllowedRoutes)
 	}
 }
 
