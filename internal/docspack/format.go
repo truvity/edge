@@ -132,6 +132,31 @@ type Manifest struct {
 	// when it has them.
 	LLMS     *File `json:"llms,omitempty"`
 	LLMSFull *File `json:"llmsFull,omitempty"`
+
+	// The fields below say which release of the documentation the pack is,
+	// so a server can tell its clients what they read and what changed. All
+	// are optional, and a reader that predates them ignores them.
+
+	// Name is a short name of the documentation set ("arch"), for the line a
+	// server puts on its results.
+	Name string `json:"name,omitempty"`
+	// Version is the release the pack was built from, vMAJOR.MINOR.PATCH.
+	Version string `json:"version,omitempty"`
+	// Revision is the source commit the pack was built from, in hex.
+	Revision string `json:"revision,omitempty"`
+	// Changelog is the route of the document that records the releases,
+	// newest first, under one "## vMAJOR.MINOR.PATCH" heading each.
+	Changelog string `json:"changelog,omitempty"`
+	// Releases are the released versions with the time each was released,
+	// newest version first.
+	Releases []Release `json:"releases,omitempty"`
+}
+
+// Release is one released version of the documentation.
+type Release struct {
+	Version string `json:"version"`
+	// Date is when the version was released (its tag's time), RFC 3339 UTC.
+	Date string `json:"date"`
 }
 
 // Index is index.json: for every term, the sections that hold it and how

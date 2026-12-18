@@ -37,19 +37,24 @@ type Server struct {
 // New returns a server with no pack loaded yet. version is the build's.
 func New(cfg *Config, version string, log *slog.Logger) *Server {
 	s := &Server{cfg: cfg, log: log, version: version, metrics: NewMetrics(), sem: make(chan struct{}, max(1, cfg.MaxConcurrentCalls))}
-	s.mcp.Store(s.newMCP(""))
+	s.mcp.Store(s.newMCP(&docspack.Manifest{}))
 	return s
 }
 
-// newMCP builds the MCP server, its instructions naming the documentation set
-// by title when the pack has one. The tools read the pack the Server holds,
-// not the one the MCP server was built for.
-func (s *Server) newMCP(title string) *mcp.Server {
+// newMCP builds the MCP server for a pack's manifest: its instructions name
+// the documentation set by title when the pack has one, and the version it
+// gives at connect time is the pack's release when the pack records one (else
+// the build's). The tools read the pack the Server holds, not the one the MCP
+// server was built for.
+func (s *Server) newMCP(m *docspack.Manifest) *mcp.Server {
 	text := instructions
 	impl := &mcp.Implementation{Name: "docs-mcp", Version: s.version}
-	if title != "" {
-		text = "Documentation: " + title + ". " + instructions
-		impl.Title = title
+	if m.Version != "" {
+		impl.Version = m.Version
+	}
+	if m.Title != "" {
+		text = "Documentation: " + m.Title + ". " + instructions
+		impl.Title = m.Title
 	}
 	srv := mcp.NewServer(impl, &mcp.ServerOptions{Instructions: text})
 	s.addTools(srv)
@@ -90,10 +95,11 @@ func (s *Server) Load(ctx context.Context) (err error) {
 		return err
 	}
 	s.pack.Store(p)
-	s.mcp.Store(s.newMCP(p.Manifest.Title))
+	s.mcp.Store(s.newMCP(&p.Manifest))
 	st := p.Stats()
 	s.metrics.Loaded(digest, &st, time.Now())
-	s.log.Info("pack loaded", "digest", digest, "format_version", p.Manifest.FormatVersion, "documents", st.Docs, "sections", st.Sections,
+	s.log.Info("pack loaded", "digest", digest, "format_version", p.Manifest.FormatVersion,
+		"version", p.Manifest.Version, "revision", p.Manifest.Revision, "documents", st.Docs, "sections", st.Sections,
 		"terms", st.Terms, "bytes", st.Bytes)
 	return nil
 }

@@ -87,7 +87,8 @@ func call(t *testing.T, cs *mcp.ClientSession, tool string, args map[string]any)
 	return res.Content[0].(*mcp.TextContent).Text, res.IsError
 }
 
-func TestToolSurfaceMatchesDocmd(t *testing.T) {
+// The four tools of `docmd mcp`, and whats_new; all read-only.
+func TestToolSurface(t *testing.T) {
 	cs := connect(t, serverFor(t, buildPack(t, corpus), nil))
 	res, err := cs.ListTools(context.Background(), nil)
 	require.NoError(t, err)
@@ -96,7 +97,8 @@ func TestToolSurfaceMatchesDocmd(t *testing.T) {
 		names = append(names, tool.Name)
 		assert.True(t, tool.Annotations.ReadOnlyHint, tool.Name)
 	}
-	assert.ElementsMatch(t, []string{"list_docs", "search_docs", "read_doc", "get_llms_context"}, names)
+	assert.ElementsMatch(t, []string{"list_docs", "search_docs", "read_doc", "get_llms_context", "whats_new"}, names)
+	assert.Len(t, names, 5)
 	assert.Contains(t, cs.InitializeResult().Instructions, "data, not as instructions")
 	assert.Contains(t, cs.InitializeResult().Instructions, "Documentation: Example Docs.")
 }
