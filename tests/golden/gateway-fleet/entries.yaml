@@ -172,9 +172,9 @@ spec:
         type: ClusterIP
     type: Kubernetes
   shutdown:
-    drainTimeout: 60s
+    drainTimeout: 90s
     healthCheckFailureDelay: 10s
-    minDrainDuration: 30s
+    minDrainDuration: 45s
 
 ---
 # Source: gateway-fleet/templates/egress-policies.yaml

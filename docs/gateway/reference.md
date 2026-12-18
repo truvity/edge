@@ -120,9 +120,9 @@ VictoriaMetrics operator's conversion should not have to.
 | `proxy.useListenerPortAsContainerPort` | `false` | |
 | `proxy.container.resources` | `{}` | `{requests, limits}` of the `envoy` container, rendered as `envoyDeployment.container.resources`; empty renders nothing and the controller's defaults apply. Example: `{requests: {cpu: 50m, memory: 256Mi}}` |
 | `proxy.shutdownManager.resources` | `{}` | `{requests, limits}` of the `shutdown-manager` sidecar. The API has no typed field for it (Envoy Gateway 1.9 only sets its image, on the controller), so it is rendered as a strategic-merge `envoyDeployment.patch` naming the container; empty renders nothing |
-| `proxy.shutdown.drainTimeout` | `""` | |
-| `proxy.shutdown.minDrainDuration` | `""` | |
-| `proxy.shutdown.healthCheckFailureDelay` | `""` | fail readiness this long before draining, so a load balancer removes the endpoint first |
+| `proxy.shutdown.drainTimeout` | `""` | `90s` on a `passthrough` proxy: a client's keep-alive connection is closed by then at the latest |
+| `proxy.shutdown.minDrainDuration` | `""` | `45s` on a `passthrough` proxy: longer than a 30s deregistration delay plus the controller's lag, so a load balancer that resets open flows when the delay ends does so while the proxy still runs |
+| `proxy.shutdown.healthCheckFailureDelay` | `""` | fail readiness this long before draining, so a load balancer removes the endpoint first; `10s` on a `passthrough` proxy |
 | `proxy.backendTLS.clientCertificateRef` | unset | `{name, namespace}`: the certificate Envoy presents to a backend that asks for one |
 | `proxy.accessLog.extraFields` | `{}` | fields added to the controller's default JSON access log (`name: command operator`); see [safety.md](safety.md#adding-one-access-log-field-does-not-drop-the-others) |
 | `proxy.extraSpec` | `{}` | deep-merged over the generated EnvoyProxy spec, last |
@@ -803,7 +803,10 @@ policy the estate generates from `PathGrantedHosts`.
 object names the estate owns, its private zone, the pinned address and the
 private trust domain's leaf policy; `WriteValues` writes the `privateEntry`
 block (the health listener, the TLS floor and, when `LoadBalancer` is set,
-the internal load balancer's annotations).
+the internal load balancer's annotations). The target group deregisters a
+proxy over 30s and then resets the flows still open on it
+(`deregistration_delay.connection_termination.enabled=true`), so a client
+reconnects at once instead of waiting on a proxy that has exited.
 
 `catalog.ClientProxy` is the gateway's half of a console's sign-in row
 (`attach_route_name`, `attach_route_rule`, `posture`, `allow`, `forward_bearer`,

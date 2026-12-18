@@ -119,17 +119,20 @@ rolling proxy has to keep accepting until the load balancer has stopped sending
 it new flows, and then give open connections a bounded time to finish. The
 shutdown fields it leaves empty default to: failing readiness 10s before the
 drain starts (the endpoint removal reaches the load balancer and kube-proxy),
-never exiting earlier than 30s (a load balancer's deregistration delay is
-usually 30s, and an idle proxy exiting sooner refuses the flows still routed to
-it), and closing a client's keep-alive connection after 60s at the latest.
+never exiting earlier than 45s, and closing a client's keep-alive connection
+after 90s at the latest. A load balancer's deregistration delay is usually 30s,
+and one that resets open flows when the delay ends must do so while the proxy
+still runs: a proxy that exits first leaves those flows hanging until the
+client times out. The 45s cover the 30s delay plus the time the load balancer
+controller takes to start it after the endpoint goes.
 */}}
 {{- define "gateway.proxy.resolve" -}}
 {{- $d := include "gateway.proxy.defaults" . | fromYaml -}}
 {{- $p := mergeOverwrite $d (deepCopy (.root.Values.proxyDefaults | default dict)) (.spec | default dict) -}}
 {{- if $p.passthrough -}}
 {{- if not $p.shutdown.healthCheckFailureDelay }}{{- $_ := set $p.shutdown "healthCheckFailureDelay" "10s" }}{{- end -}}
-{{- if not $p.shutdown.minDrainDuration }}{{- $_ := set $p.shutdown "minDrainDuration" "30s" }}{{- end -}}
-{{- if not $p.shutdown.drainTimeout }}{{- $_ := set $p.shutdown "drainTimeout" "60s" }}{{- end -}}
+{{- if not $p.shutdown.minDrainDuration }}{{- $_ := set $p.shutdown "minDrainDuration" "45s" }}{{- end -}}
+{{- if not $p.shutdown.drainTimeout }}{{- $_ := set $p.shutdown "drainTimeout" "90s" }}{{- end -}}
 {{- end -}}
 {{- if not $p.name }}{{- $_ := set $p "name" .defaultName }}{{- end -}}
 {{- if not $p.service.name }}{{- $_ := set $p.service "name" .defaultServiceName }}{{- end -}}
