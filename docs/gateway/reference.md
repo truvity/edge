@@ -121,7 +121,7 @@ VictoriaMetrics operator's conversion should not have to.
 | `proxy.container.resources` | `{}` | `{requests, limits}` of the `envoy` container, rendered as `envoyDeployment.container.resources`; empty renders nothing and the controller's defaults apply. Example: `{requests: {cpu: 50m, memory: 256Mi}}` |
 | `proxy.shutdownManager.resources` | `{}` | `{requests, limits}` of the `shutdown-manager` sidecar. The API has no typed field for it (Envoy Gateway 1.9 only sets its image, on the controller), so it is rendered as a strategic-merge `envoyDeployment.patch` naming the container; empty renders nothing |
 | `proxy.shutdown.drainTimeout` | `""` | `90s` on a `passthrough` proxy: a client's keep-alive connection is closed by then at the latest |
-| `proxy.shutdown.minDrainDuration` | `""` | `45s` on a `passthrough` proxy: longer than a 30s deregistration delay plus the controller's lag, so a load balancer that resets open flows when the delay ends does so while the proxy still runs |
+| `proxy.shutdown.minDrainDuration` | `""` | `60s` on a `passthrough` proxy: longer than a 30s deregistration delay plus the controller's lag, so a load balancer that resets open flows when the delay ends does so while the proxy still runs |
 | `proxy.shutdown.healthCheckFailureDelay` | `""` | fail readiness this long before draining, so a load balancer removes the endpoint first; `10s` on a `passthrough` proxy |
 | `proxy.backendTLS.clientCertificateRef` | unset | `{name, namespace}`: the certificate Envoy presents to a backend that asks for one |
 | `proxy.accessLog.extraFields` | `{}` | fields added to the controller's default JSON access log (`name: command operator`); see [safety.md](safety.md#adding-one-access-log-field-does-not-drop-the-others) |

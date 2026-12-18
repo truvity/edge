@@ -136,7 +136,7 @@ spec:
   shutdown:
     drainTimeout: 90s
     healthCheckFailureDelay: 10s
-    minDrainDuration: 45s
+    minDrainDuration: 60s
   telemetry:
     accessLog:
       settings:

@@ -174,7 +174,7 @@ spec:
   shutdown:
     drainTimeout: 90s
     healthCheckFailureDelay: 10s
-    minDrainDuration: 45s
+    minDrainDuration: 60s
 
 ---
 # Source: gateway-fleet/templates/egress-policies.yaml
