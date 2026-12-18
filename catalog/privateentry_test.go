@@ -80,6 +80,10 @@ func TestPrivateEntryValues(t *testing.T) {
 	for _, line := range []string{
 		"  service:\n    name: gateway-nlb\n    annotations:\n",
 		"      service.beta.kubernetes.io/aws-load-balancer-scheme: internal\n",
+		// A deregistered proxy's open flows are reset when the delay ends,
+		// so a client does not hang on a proxy that has exited.
+		"      service.beta.kubernetes.io/aws-load-balancer-target-group-attributes: " +
+			"deregistration_delay.timeout_seconds=30,deregistration_delay.connection_termination.enabled=true\n",
 		"    loadBalancerSourceRanges:\n      - 10.0.0.0/8\n      - 100.64.0.0/10\n",
 	} {
 		if !strings.Contains(got, line) {

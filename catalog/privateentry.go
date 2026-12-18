@@ -180,7 +180,12 @@ func (e *PrivateEntry) WriteValues(sb *strings.Builder, r PrivateEntryRender) {
 	sb.WriteString("      service.beta.kubernetes.io/aws-load-balancer-scheme: internal\n")
 	sb.WriteString("      service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip\n")
 	sb.WriteString("      service.beta.kubernetes.io/aws-load-balancer-attributes: load_balancing.cross_zone.enabled=true\n")
-	sb.WriteString("      service.beta.kubernetes.io/aws-load-balancer-target-group-attributes: deregistration_delay.timeout_seconds=30\n")
+	// The load balancer resets the flows still open on a deregistered target
+	// when its 30s delay ends. Without it, a client's kept-alive connection
+	// to a proxy that has exited hangs until the client's own timeout. The
+	// fleet's passthrough drain keeps the proxy up past that reset.
+	sb.WriteString("      service.beta.kubernetes.io/aws-load-balancer-target-group-attributes: " +
+		"deregistration_delay.timeout_seconds=30,deregistration_delay.connection_termination.enabled=true\n")
 	sb.WriteString("      service.beta.kubernetes.io/aws-load-balancer-healthcheck-protocol: TCP\n")
 	sb.WriteString("      service.beta.kubernetes.io/aws-load-balancer-healthcheck-port: traffic-port\n")
 
