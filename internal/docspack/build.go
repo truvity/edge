@@ -27,6 +27,11 @@ type BuildOptions struct {
 	CreatedAt time.Time
 	// Title is recorded in the manifest; optional.
 	Title string
+	// Name, Version, Revision, Changelog and Releases say which release of
+	// the documentation this is (see Manifest); all optional. Changelog is a
+	// route of the input. Releases are sorted newest version first here.
+	Name, Version, Revision, Changelog string
+	Releases                           []Release
 	// MaxBytes caps the bytes of all files of the pack; zero means
 	// DefaultMaxBytes.
 	MaxBytes int64
@@ -88,7 +93,15 @@ func Build(opt BuildOptions) (Summary, error) {
 	if err := validTitle(opt.Title); err != nil {
 		return Summary{}, err
 	}
-	m := Manifest{Format: Format, FormatVersion: FormatVersion, Title: opt.Title, Tokenizer: Tokenizer}
+	m := Manifest{
+		Format: Format, FormatVersion: FormatVersion, Title: opt.Title, Tokenizer: Tokenizer,
+		Name: opt.Name, Version: opt.Version, Revision: opt.Revision, Changelog: opt.Changelog,
+		Releases: append([]Release(nil), opt.Releases...),
+	}
+	sortReleases(m.Releases)
+	if err := checkRelease(&m, routeSet(routes)); err != nil {
+		return Summary{}, err
+	}
 	if !opt.CreatedAt.IsZero() {
 		m.CreatedAt = opt.CreatedAt.UTC().Format(time.RFC3339)
 	}
@@ -189,6 +202,14 @@ func cleanup(out string, existedBefore bool) {
 	for _, e := range entries {
 		_ = os.RemoveAll(filepath.Join(out, e.Name()))
 	}
+}
+
+func routeSet(routes []string) map[string]int {
+	set := make(map[string]int, len(routes))
+	for i, r := range routes {
+		set[r] = i
+	}
+	return set
 }
 
 // validTitle holds a title to what a reader accepts.

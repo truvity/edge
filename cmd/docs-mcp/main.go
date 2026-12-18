@@ -26,7 +26,8 @@ import (
 var version = "dev"
 
 const usage = `usage:
-  docs-mcp pack --in <dir> --out <dir> [--title <text>]
+  docs-mcp pack --in <dir> --out <dir> [--title <text>] [--name <name>] [--version <vX.Y.Z>]
+                [--revision <commit>] [--changelog <route>] [--releases <file>]
   docs-mcp serve
   docs-mcp version
 `
@@ -62,6 +63,11 @@ func pack(args []string, stdout, stderr io.Writer, getenv func(string) string) i
 	in := fs.String("in", "", "directory of Markdown (and, optionally, llms.txt and llms-full.txt at its top)")
 	out := fs.String("out", "", "pack directory to write; must not exist or be empty")
 	title := fs.String("title", "", "name of the documentation set, shown to clients (optional)")
+	name := fs.String("name", "", "short name of the documentation set, on the line put on every result (optional)")
+	ver := fs.String("version", "", "the release the pack is built from, vMAJOR.MINOR.PATCH (optional)")
+	revision := fs.String("revision", "", "the source commit the pack is built from, hex (optional)")
+	changelog := fs.String("changelog", "", "route of the changelog among the input's documents (optional; default CHANGELOG.md when there is one)")
+	releases := fs.String("releases", "", "file of releases, one '<tag> <RFC 3339 time>' per line, as git for-each-ref prints them (optional)")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -72,7 +78,20 @@ func pack(args []string, stdout, stderr io.Writer, getenv func(string) string) i
 		_, _ = fmt.Fprintln(stderr, "docs-mcp pack: --in and --out are required, and nothing else is taken")
 		return 2
 	}
-	opt := docspack.BuildOptions{In: *in, Out: *out, Title: *title}
+	opt := docspack.BuildOptions{In: *in, Out: *out, Title: *title, Name: *name, Version: *ver, Revision: *revision, Changelog: *changelog}
+	if *releases != "" {
+		f, err := os.Open(*releases)
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "docs-mcp pack: releases: %v\n", err)
+			return 2
+		}
+		opt.Releases, err = docspack.ParseReleases(f)
+		_ = f.Close()
+		if err != nil {
+			_, _ = fmt.Fprintf(stderr, "docs-mcp pack: releases %s: %v\n", *releases, err)
+			return 2
+		}
+	}
 	// A reproducible build: the pack records a time only when the caller sets
 	// one, by the SOURCE_DATE_EPOCH convention.
 	if v := getenv("SOURCE_DATE_EPOCH"); v != "" {

@@ -74,3 +74,48 @@ func TestVersion(t *testing.T) {
 	assert.Equal(t, 0, code)
 	assert.Equal(t, "dev\n", stdout)
 }
+
+// The release flags, as a documentation repository's release build passes
+// them: the tag, the commit, the changelog and the tags' times from git.
+func TestPackRecordsTheRelease(t *testing.T) {
+	in := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(in, "a.md"), []byte("# A\n\nhello\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(in, "CHANGELOG.md"), []byte("# Changelog\n\n## v0.1.2\n\n- two\n\n## v0.1.1\n\n- one\n"), 0o644))
+	rel := filepath.Join(t.TempDir(), "releases")
+	require.NoError(t, os.WriteFile(rel, []byte("v0.1.1 2026-12-01T10:00:00+01:00\nv0.1.2 2026-12-02T09:00:00Z\nnot-a-release 2026-01-01T00:00:00Z\n"), 0o644))
+	out := filepath.Join(t.TempDir(), "pack")
+
+	code, _, stderr := runCmd(t, nil, "pack", "--in", in, "--out", out, "--name", "arch", "--version", "v0.1.2",
+		"--revision", "0123456789abcdef0123456789abcdef01234567", "--changelog", "CHANGELOG.md", "--releases", rel)
+	require.Equal(t, 0, code, stderr)
+	p, err := docspack.Load(out, docspack.LoadOptions{})
+	require.NoError(t, err)
+	m := p.Manifest
+	assert.Equal(t, "arch", m.Name)
+	assert.Equal(t, "v0.1.2", m.Version)
+	assert.Equal(t, "CHANGELOG.md", m.Changelog)
+	assert.Equal(t, []docspack.Release{{Version: "v0.1.2", Date: "2026-12-02T09:00:00Z"}, {Version: "v0.1.1", Date: "2026-12-01T09:00:00Z"}}, m.Releases)
+
+	for name, c := range map[string]struct {
+		args []string
+		code int
+		want string
+	}{
+		"bad version":     {[]string{"--version", "latest"}, 1, "version"},
+		"missing file":    {[]string{"--releases", filepath.Join(t.TempDir(), "nope")}, 2, "releases"},
+		"missing log":     {[]string{"--changelog", "NOPE.md"}, 1, "not a document of the pack"},
+		"bad release day": {[]string{"--releases", writeFile(t, "v0.1.1 someday\n")}, 2, "not RFC 3339"},
+	} {
+		args := append([]string{"pack", "--in", in, "--out", filepath.Join(t.TempDir(), "o")}, c.args...)
+		code, _, stderr := runCmd(t, nil, args...)
+		assert.Equal(t, c.code, code, name)
+		assert.Contains(t, stderr, c.want, name)
+	}
+}
+
+func writeFile(t *testing.T, body string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "f")
+	require.NoError(t, os.WriteFile(p, []byte(body), 0o644))
+	return p
+}

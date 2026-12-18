@@ -17,7 +17,8 @@ CI:       Markdown ──docs-mcp pack──► pack/ ──push──► regist
                                                          │ pull by digest (start)
 cluster:  client ─► gateway ─► :8080 resource-proxy ─► 127.0.0.1:8081 docs-mcp
                                checks the token,        search_docs, list_docs,
-                               audits, strips it        read_doc, get_llms_context
+                               audits, strips it        read_doc, get_llms_context,
+                                                        whats_new
 ```
 
 The site generator (docmd, Starlight, anything) is not part of this: `pack`
@@ -28,7 +29,8 @@ what gets packed.
 ## `docs-mcp pack`
 
 ```
-docs-mcp pack --in <dir> --out <dir> [--title <text>]
+docs-mcp pack --in <dir> --out <dir> [--title <text>] [--name <name>] [--version <vX.Y.Z>]
+              [--revision <commit>] [--changelog <route>] [--releases <file>]
 ```
 
 | Flag | Meaning |
@@ -36,6 +38,11 @@ docs-mcp pack --in <dir> --out <dir> [--title <text>]
 | `--in` | Directory of Markdown: `.md`, `.markdown` and `.mdx`, at any depth. `llms.txt` and `llms-full.txt` at its top are carried along. Names starting with a dot, and `node_modules`, are skipped; a symbolic link is an error, so a pack cannot take in a file from outside the input. |
 | `--out` | The pack directory. It must not exist or be empty, and must not lie inside `--in`. |
 | `--title` | Optional name of the documentation set. It goes in the manifest and in the instructions the server gives its clients. |
+| `--name` | Optional short name of the documentation set (`arch`): letters, digits, `.`, `_` and `-`, at most 64. It starts the line the server puts on every result. |
+| `--version` | Optional release the pack is built from, `vMAJOR.MINOR.PATCH`: the tag being released. It is the server's version at connect time. |
+| `--revision` | Optional source commit the pack is built from, 7 to 64 lower-case hex digits. |
+| `--changelog` | Optional route of the changelog among the input's documents. Without it, a `CHANGELOG.md` at the top of the input is used, when there is one. |
+| `--releases` | Optional file of the releases and their times, one `<tag> <RFC 3339 time>` per line, as `git for-each-ref --format='%(refname:short) %(creatordate:iso-strict)' 'refs/tags/v*'` prints them (`creatordate` is the tagger's time for an annotated tag, the commit's for a lightweight one). Tags that are not `vMAJOR.MINOR.PATCH` are skipped; the manifest lists the rest newest version first. It lets `whats_new` take a time. |
 
 The environment variable `SOURCE_DATE_EPOCH` (seconds, the reproducible-builds
 convention) sets `createdAt` in the manifest. Without it the manifest records no
@@ -78,6 +85,8 @@ llms-full.txt        optional
 | `formatVersion` | `1` |
 | `createdAt` | RFC 3339, only when `SOURCE_DATE_EPOCH` was set |
 | `title` | the `--title`, when given |
+| `name`, `version`, `revision`, `changelog` | the `--name`, `--version`, `--revision` and `--changelog`, when given |
+| `releases[]` | `{version, date}` from `--releases`, newest version first, dates RFC 3339 UTC |
 | `tokenizer` | `unicode-alnum-lower-v1`: a term is a maximal run of letters and digits, lower-cased; a lone ASCII character is no term |
 | `docs[]` | sorted by `route` |
 | `index` | `{path, bytes, sha256}` of `index.json` |
@@ -151,8 +160,8 @@ manifest, or a bad route stops the start with an error that names it.
 
 ### The tools
 
-The tool names and arguments are those of `docmd mcp`, so an agent that knows
-one knows the other. The text of a pack is data written by the site's authors,
+The first four tools carry the names and arguments of those of `docmd mcp`, so
+an agent that knows one knows the other; `whats_new` is this server's own. The text of a pack is data written by the site's authors,
 and the server's instructions tell the client so.
 
 | Tool | Arguments | Returns |
@@ -161,6 +170,28 @@ and the server's instructions tell the client so.
 | `list_docs` | optional `subdir`, `offset` | every route with its title |
 | `read_doc` | `route`; optional `section` (an anchor), `offset` | the raw Markdown of the document, or of the section with its subsections |
 | `get_llms_context` | optional `offset` | `llms-full.txt`, else `llms.txt`, else an outline of the documents |
+| `whats_new` | optional `since` (a version `v1.2.3`, or an RFC 3339 time), `offset` | the version, commit and build time the pack records, then the changelog's `## ` sections newer than `since`, verbatim and newest first; without `since`, an `Unreleased` part on top (if any) and the last 5 releases |
+
+**Which release a result comes from.** Every result, an error included, starts
+with a content block of one line naming the release, as far as the pack records
+it: `arch v0.1.170 (0123456789ab, built 2026-12-18T12:00:13Z)` (name, version,
+the commit's first 12 digits, `createdAt`; missing parts left out, no block for
+a pack that records none). The text that follows is a block of its own, so the
+offsets of `read_doc` and the others are unchanged. At connect time the
+server's version is the pack's `version`, else the build's.
+
+`whats_new` answers in words, not with an error, when `since` is the release
+served or newer ("nothing is newer"), when the changelog has no heading for the
+version (it lists the ones it has), and when the pack records no release times
+for a time `since`. A `since` that is neither a version nor a time is an error.
+The changelog is the manifest's `changelog`, else `CHANGELOG.md`; its parts are
+its level-2 headings, and a heading whose first word is `vMAJOR.MINOR.PATCH`
+(optionally a Markdown link) is a release. A time `since` means the releases
+whose `releases[]` time is after it.
+
+The instructions ask a client to call `whats_new` at the start of a session and
+again before quoting a decision in a long one, to check that a decision has not
+been superseded before relying on it, and to cite decisions by their ids.
 
 Ranking is BM25 over the sections, with a boost for query terms in the
 section's heading and a smaller one for those in the headings above it, a
@@ -198,6 +229,14 @@ curl -fsSLO "https://github.com/truvity/edge/releases/download/v$v/edge_${v}_che
 grep " docs-mcp_${v}_linux_amd64.tar.gz\$" "edge_${v}_checksums.txt" | sha256sum -c -
 tar -xzf "docs-mcp_${v}_linux_amd64.tar.gz" docs-mcp
 SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" ./docs-mcp pack --in site-md --out pack --title "Example Docs"
+```
+
+A release build records which release it is (the checkout must have the tags):
+
+```sh
+git for-each-ref --format='%(refname:short) %(creatordate:iso-strict)' 'refs/tags/v*' > releases.txt
+SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" ./docs-mcp pack --in site-md --out pack --title "Example Docs" \
+  --name example --version "$GITHUB_REF_NAME" --revision "$(git rev-parse HEAD)" --releases releases.txt
 ```
 
 The same binary is the image `ghcr.io/truvity/edge/docs-mcp:<version>`

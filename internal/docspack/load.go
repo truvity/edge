@@ -182,6 +182,9 @@ func Load(dir string, opt LoadOptions) (*Pack, error) {
 			return nil, fmt.Errorf("%s: %w", f.name, err)
 		}
 	}
+	if err := checkRelease(m, p.routes); err != nil {
+		return nil, fmt.Errorf("manifest: %w", err)
+	}
 	p.bytes = opt.MaxBytes - r.left
 	return p, nil
 }

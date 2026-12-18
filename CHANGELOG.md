@@ -5,6 +5,13 @@ heading here is a patch cut automatically for dependency bumps alone; its
 GitHub Release lists them. The chart and the Go module are released
 together at every version.
 
+## Unreleased
+
+### Added
+
+- **`docs-mcp`: `whats_new`, and every result names the release it was read from.** A fifth read-only tool, `whats_new`, names the release a pack was built from (version, commit, build time) and returns the changelog's sections newer than a version (`since: v1.2.3`) or a time (`since: <RFC 3339>`) the agent knows, verbatim and newest first, cut and continued by `offset`. Without `since` it returns an `Unreleased` part and the last 5 releases. A `since` that is current, newer or unknown gets an answer in words, not an error. Every tool result now starts with a one-line content block such as `arch v0.1.170 (0123456789ab, built 2026-12-18T12:00:13Z)`; the text follows in its own block, so document offsets are unchanged. The server's version at connect time is the pack's release. The instructions ask agents to call `whats_new` at the start of a session and before quoting a decision in a long one, to check that a decision is not superseded, and to cite decisions by id; the sentence that the text is data now comes first. See [docs/docs-mcp.md](docs/docs-mcp.md#the-tools).
+- **`docs-mcp pack`: `--name`, `--version`, `--revision`, `--changelog` and `--releases`.** Optional fields of the manifest that say which release a pack is: a short name, the tag, the commit, the changelog's route (default `CHANGELOG.md` at the top) and the tags' times from `git for-each-ref`, sorted by version. The format version stays 1: a reader that predates them ignores them, and a pack built without them is the same bytes as before. See [docs/docs-mcp.md](docs/docs-mcp.md#docs-mcp-pack).
+
 ## v4.21.0
 
 ### Added
