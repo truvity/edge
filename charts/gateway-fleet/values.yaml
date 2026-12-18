@@ -71,7 +71,7 @@ classes: {}
 #        # no constraint of its own.
 #        zoneSpread: ""
 #      # A fleet that carries TLS passthrough entries: fills the graceful-drain
-#      # defaults (10s / 45s / 90s) wherever `shutdown` leaves them empty.
+#      # defaults (10s / 60s / 90s) wherever `shutdown` leaves them empty.
 #      passthrough: false
 #      service:
 #        name: ""                   # default: gateway-<class>
