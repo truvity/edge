@@ -2,6 +2,7 @@ package zonespec
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -29,6 +30,13 @@ const (
 
 	// Longest expression Cloudflare accepts in a rule.
 	maxExpressionLength = 4096
+
+	// The only two fields a Free plan rate limiting rule expression may use:
+	// "URI Path" and "Verified Bot" in the dashboard.
+	fieldURIPath     = "http.request.uri.path"
+	fieldVerifiedBot = "cf.client.bot"
+	// The host field every Endpoint renders.
+	fieldHost = "http.host"
 )
 
 // Plan names, as Cloudflare names the zone plans this library models.
@@ -55,8 +63,15 @@ type planLimit struct {
 	// block action.
 	mitigationTimeouts []int
 	// characteristics are the counting keys an author may name besides
-	// the cf.colo.id the library always adds.
+	// the cf.colo.id the library always adds. cf.colo.id is added on EVERY
+	// plan, Free included: the API refuses a rule without it, and Cloudflare
+	// does not list it among the choices an author makes, so it is not part
+	// of this list and not checked against it.
 	characteristics []string
+	// fields restricts the fields a rule expression may use. Nil means the
+	// library does not restrict them (Pro and above: only the request
+	// method, below, is checked).
+	fields []string
 	// oneCharacteristic is true when at most one of characteristics may
 	// be used per rule.
 	oneCharacteristic bool
@@ -73,6 +88,7 @@ var planLimits = map[string]planLimit{
 		periods:            []int{10},
 		mitigationTimeouts: []int{10},
 		characteristics:    []string{characteristicIP},
+		fields:             []string{fieldURIPath, fieldVerifiedBot},
 	},
 	PlanPro: {
 		maxRules:           2,
@@ -132,8 +148,9 @@ type (
 		// value: two endpoints in one rule share a budget.
 		Endpoints []Endpoint `json:"endpoints,omitempty" yaml:"endpoints,omitempty"`
 		// Expression is a hand-written Cloudflare expression, instead of
-		// Endpoints. It is passed through; only its length and, on plans
-		// without the request method field, a mention of it are checked.
+		// Endpoints. It is passed through; only its length, on plans
+		// without the request method field a mention of it, and on Free
+		// the fields it names (URI path and verified bot only) are checked.
 		Expression string `json:"expression,omitempty" yaml:"expression,omitempty"`
 		// CountingExpression increments the counter on something other
 		// than the match expression (business plan and above). It does not
@@ -263,6 +280,10 @@ func (r *RateLimitRule) validateMatch(at, plan string, limit planLimit) error {
 		return fmt.Errorf("%s (%s): countingExpression needs the business plan or above; on %s the counter counts what the rule matches", at, r.Name, plan)
 	}
 
+	if err := r.validateFields(at, plan, limit); err != nil {
+		return err
+	}
+
 	seen := map[string]struct{}{}
 
 	for j := range r.Endpoints {
@@ -280,6 +301,62 @@ func (r *RateLimitRule) validateMatch(at, plan string, limit planLimit) error {
 	}
 
 	return nil
+}
+
+// validateFields refuses a rule whose match expression uses a field the plan
+// does not offer. Only plans with a fields list are checked (Free). Endpoints
+// always render the host next to the path, so on such a plan an endpoint is
+// refused for http.host, and only a hand-written expression over the allowed
+// fields is accepted.
+func (r *RateLimitRule) validateFields(at, plan string, limit planLimit) error {
+	if limit.fields == nil {
+		return nil
+	}
+
+	allowed := fmt.Sprintf("the %s plan's rule expression allows only %s (URI Path) and %s (Verified Bot)",
+		plan, fieldURIPath, fieldVerifiedBot)
+
+	if len(r.Endpoints) > 0 {
+		return fmt.Errorf("%s (%s): endpoints match on %s, which is not allowed: %s; "+
+			"use an expression on the path instead, for example %s eq \"/collect\"",
+			at, r.Name, fieldHost, allowed, fieldURIPath)
+	}
+
+	for _, field := range expressionFields(r.Expression) {
+		if !oneOf(field, limit.fields) {
+			return fmt.Errorf("%s (%s): expression uses %s, which is not allowed: %s", at, r.Name, field, allowed)
+		}
+	}
+
+	return nil
+}
+
+var (
+	// A string literal: double-quoted, with backslash escapes.
+	stringLiteral = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+	// A field in Cloudflare's expression language is a dotted name:
+	// http.host, ip.src, cf.client.bot.
+	fieldName = regexp.MustCompile(`\b[a-z_][a-z0-9_]*(?:\.[a-z_][a-z0-9_]*)+`)
+)
+
+// expressionFields lists the dotted field names an expression uses, in order
+// of first appearance, without those inside string literals. It is a scan,
+// not a parser: it is meant to catch a field that is plainly there, so a
+// literal that merely looks like one ("a.b") is not read as a field.
+func expressionFields(expression string) []string {
+	var (
+		out  []string
+		seen = map[string]struct{}{}
+	)
+
+	for _, name := range fieldName.FindAllString(stringLiteral.ReplaceAllString(expression, `""`), -1) {
+		if _, dup := seen[name]; !dup {
+			seen[name] = struct{}{}
+			out = append(out, name)
+		}
+	}
+
+	return out
 }
 
 func (r *RateLimitRule) validateKeyAndRate(at, plan string, limit planLimit) error {
