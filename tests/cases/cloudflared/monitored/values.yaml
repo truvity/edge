@@ -1,0 +1,10 @@
+# The options that are off by default: image pinned by digest, a PodMonitor
+# with a label of the scraper's own, and a read-only root filesystem.
+image:
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+readOnlyRootFilesystem: true
+podMonitor:
+  enabled: true
+  interval: 15s
+  labels:
+    example.com/scrape: "true"
