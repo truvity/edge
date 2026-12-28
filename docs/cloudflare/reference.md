@@ -11,9 +11,9 @@ authority; `Validate()` on each `Args` type returns the first problem, and
 
 The in-cluster end of a **remotely managed** tunnel: ingress rules live in
 Cloudflare (`cloudflare/tunnel` writes them), and the pod needs only the tunnel
-token. It renders a Deployment, a ServiceAccount and, unless disabled, a
-PodDisruptionBudget. Nothing else: no Secret, no NetworkPolicy, no
-Service.
+token. It renders a Deployment, a ServiceAccount, unless disabled a
+PodDisruptionBudget and, if asked for, a PodMonitor. Nothing else: no Secret,
+no NetworkPolicy, no Service.
 
 ### Values
 
@@ -24,7 +24,12 @@ Service.
 | `replicaCount` | `3` | integer, at least `0` | each replica is one connector of the same tunnel: one per zone in a three-zone cluster. Cloudflare allows 25 active replicas per tunnel, each opening four connections to the edge |
 | `image.repository` | `cloudflare/cloudflared` | string, non-empty | |
 | `image.tag` | pinned in `values.yaml` | string, non-empty | Renovate bumps it; `--no-autoupdate` is always passed, so the tag is the version that runs |
+| `image.digest` | `""` | `""` or `sha256:<64 hex>` | renders `repository:tag@digest`. The digest decides what runs, so change it together with the tag: a set digest keeps the old image when a chart upgrade moves the default tag. `cloudflare/cloudflared` exports the pinned version's `ImageDigest` |
 | `image.pullPolicy` | `IfNotPresent` | `Always`, `IfNotPresent` or `Never` | |
+| `readOnlyRootFilesystem` | `false` | boolean | `true`: the container's root filesystem is mounted read-only |
+| `podMonitor.enabled` | `false` | boolean | renders a PodMonitor (`monitoring.coreos.com/v1`) for `/metrics` on the `metrics` port; the CRD must exist |
+| `podMonitor.interval` | `30s` | string | the scrape interval |
+| `podMonitor.labels` | `{}` | map of strings | added to the PodMonitor's labels, e.g. a selector label |
 | `secretName` | `cloudflared-tunnel-token` | string, non-empty | the Secret holding the tunnel token; the caller creates it |
 | `secretKey` | `tunnel-token` | string, non-empty | the key in that Secret; the Secret is mounted at `/secrets` and read with `--token-file /secrets/<secretKey>`, so the token is never in the pod spec or in `ps` |
 | `caSecretName` | `""` | string | a Secret with the CA that signed the origins' certificates, mounted at `/etc/cloudflared/certs`; see [caSecretName](#casecretname-and-capool). Empty: no mount |
@@ -60,7 +65,7 @@ Service.
 
 | | Rendered as |
 | --- | --- |
-| object name (Deployment, ServiceAccount, PodDisruptionBudget) | `fullnameOverride`; otherwise the release name if it contains the chart name (or `nameOverride`), else `<release>-<chart name>`; 63 characters at most |
+| object name (Deployment, ServiceAccount, PodDisruptionBudget, PodMonitor) | `fullnameOverride`; otherwise the release name if it contains the chart name (or `nameOverride`), else `<release>-<chart name>`; 63 characters at most |
 | pod selector | `app.kubernetes.io/name`, `app.kubernetes.io/instance: <release>`, `app.kubernetes.io/component: tunnel` |
 | labels on every object | the selector labels, `app.kubernetes.io/version` (the stamped chart version) and `app.kubernetes.io/managed-by` |
 

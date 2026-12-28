@@ -1,6 +1,7 @@
 # cloudflared — the in-cluster end of a Cloudflare Tunnel.
 #
-# Scope: Deployment, ServiceAccount and PodDisruptionBudget, nothing else.
+# Scope: Deployment, ServiceAccount, PodDisruptionBudget and, if asked for,
+# a PodMonitor; nothing else.
 # The tunnel itself, its ingress rules and the token are the control
 # plane's business (the Cloudflare dashboard, or the Pulumi component in
 # this repository); the Secret holding the token is created by whatever
@@ -29,7 +30,13 @@ replicaCount: 3
 image:
   repository: cloudflare/cloudflared
   tag: "2026.10.0"
+  # Optional pin; renders repository:tag@digest. The digest decides what
+  # runs, so change it together with the tag.
+  digest: ""
   pullPolicy: IfNotPresent
+
+# Mount the container's root filesystem read-only.
+readOnlyRootFilesystem: false
 
 # Secret holding the tunnel token (`cloudflared tunnel token <id>`), read
 # with --token-file so it never appears in the pod spec or in `ps`.
@@ -78,6 +85,14 @@ podDisruptionBudget:
   enabled: true
   maxUnavailable: 1
   minAvailable: null
+
+# A PodMonitor (monitoring.coreos.com/v1) for /metrics on the metrics port
+# (the chart renders no Service). The CRD must exist; the chart does not
+# check.
+podMonitor:
+  enabled: false
+  interval: 30s
+  labels: {}
 
 resources:
   requests:

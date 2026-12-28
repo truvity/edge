@@ -25,6 +25,8 @@ renders the chart with `--set bogusKey=1` and fails if that renders.
 | `pdb-no-budget.yaml` | `podDisruptionBudget.maxUnavailable: null` with no `minAvailable` | an enabled budget with neither bound, which the API server rejects; the render fails with a `required` error instead |
 | `zone-spread-unknown.yaml` | `zoneSpread: Required` | a `whenUnsatisfiable` value the API server rejects after the rest of the release has applied |
 | `service-account-unknown-key.yaml` | `serviceAccount.automount` | a setting the chart has no field for, silently ignored |
+| `image-digest-invalid.yaml` | `image.digest: sha256:abc` | an image reference the kubelet cannot pull |
+| `pod-monitor-unknown-key.yaml` | `podMonitor.path` | a setting the chart has no field for, silently ignored |
 | `pull-policy-invalid.yaml` | `image.pullPolicy: Sometimes` | a Deployment the API server rejects after the rest of the release has applied |
 | `replicas-negative.yaml` | `replicaCount: -1` | the same, for the replica count |
 | `secret-name-empty.yaml` | `secretName: ""` | a token volume that names no Secret, which the API server rejects; the tunnel token has to come from somewhere |

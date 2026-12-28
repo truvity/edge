@@ -5,6 +5,12 @@ heading here is a patch cut automatically for dependency bumps alone; its
 GitHub Release lists them. The chart and the Go module are released
 together at every version.
 
+## v4.24.0
+
+### Added
+
+- **`cloudflared`: `image.digest`, `podMonitor` and `readOnlyRootFilesystem`, all off by default.** `image.digest` renders `repository:tag@digest`; a set digest decides what runs, so change it together with the tag. `podMonitor.enabled` renders a PodMonitor for `/metrics` on the `metrics` port. `readOnlyRootFilesystem: true` mounts the container's root filesystem read-only. With none of them set the render is unchanged. See [docs/cloudflare/reference.md](docs/cloudflare/reference.md#chartscloudflared).
+
 ## v4.23.0
 
 ### Changed
